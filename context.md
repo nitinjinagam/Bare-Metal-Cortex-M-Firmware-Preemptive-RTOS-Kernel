@@ -103,17 +103,44 @@ docs/               requirements.md, traceability.md, architecture.md, memory-ma
 
 **~8 weeks at 8–10 hours/week. Do not advance until the acceptance test passes.**
 
-### Milestone 0 — Week 1: Boot to main
-**Build:**
-- Linker script: FLASH/RAM regions, symbols `_stext _etext _sdata _edata _sbss _ebss _estack`, separate region for task stacks
-- Vector table: initial MSP, Reset, NMI, HardFault, MemManage, BusFault, UsageFault, SVCall, PendSV, SysTick, device IRQs. Default handler loops forever.
-- `Reset_Handler`: copy `.data` flash→RAM, zero `.bss`, call `main`
+### Milestone 0 — Week 1: Boot to main ✅ (COMPLETED)
+**Status:** Completed, verified, and committed (`f05feac`).
 
-**Acceptance:**
-- GDB breakpoint at `Reset_Handler` hits; single-step to `main`; `.data` vars have correct initial values
-- A test global in `.data` and one in `.bss` show correct values in GDB
+**What Was Built:**
+- **Linker script (`boot/linker.ld`)**:
+  - Configured for TI Stellaris LM3S6965 (Cortex-M3) under QEMU: Flash 256 KB (`0x00000000`), SRAM 64 KB (`0x20000000`).
+  - Exported standard runtime symbols: `_stext`, `_etext`, `_sidata` (Flash LMA), `_sdata`, `_edata` (RAM VMA), `_sbss`, `_ebss`, and `_estack` (`0x20010000`, top of RAM).
+  - Reserved a dedicated 16 KB static task stack section (`.task_stacks`) for future scheduler milestones.
+  - Added a 2 KB MSP stack space assertion check (`_min_stack_size`).
+- **Vector table & Startup (`boot/startup.c`)**:
+  - Constructed the vector table placed in `.isr_vector` at address `0x00000000`:
+    - Word 0: Initial MSP (`0x20010000`).
+    - Word 1: `Reset_Handler` with Thumb bit set (`0x00000049`).
+    - Core exceptions (HardFault, MemManage, BusFault, UsageFault, SVC, PendSV, SysTick) weakly bound to `Default_Handler`.
+  - Implemented `Reset_Handler`:
+    - Copies initialized `.data` from Flash LMA to RAM VMA.
+    - Zeroes `.bss` in RAM.
+    - Branches to `main()`.
+- **Application entry point (`main.c`)**:
+  - Global `g_test_data` initialized to `0xDEADBEEF` (stored in `.data`).
+  - Global `g_test_bss` initialized to `0` (stored in `.bss`).
+  - Runtime modifications verify read/write access.
+  - Week 1 MPU probe: reads `MPU_TYPE` register at `0xE000ED90`.
+- **Build System (`CMakeLists.txt`, `cmake/arm-none-eabi.cmake`)**:
+  - Cross-compilation for Cortex-M3 (`-mcpu=cortex-m3 -mthumb -mfloat-abi=soft -O0 -g3 -ffreestanding -nostdlib`).
+  - Automated generation of `kernel.elf`, `kernel.bin`, and memory map `kernel.map`.
 
-**Learn:** Why `.data` needs LMA and VMA; why stack pointer is loaded from first vector table word.
+**How We Achieved and Verified It:**
+- Created an automated integration test script (`tests/qemu/test_milestone0.py`) paired with a GDB batch command script (`tests/qemu/m0_gdb.cmd`).
+- Launched `qemu-system-arm -machine lm3s6965evb -kernel build/kernel.elf -nographic -s -S`.
+- Attached `arm-none-eabi-gdb` and verified:
+  1. Breakpoint at `Reset_Handler` hits on CPU reset (`$pc = 0x4e`, `$sp = 0x2000fff0`).
+  2. Stepped into `main`: `g_test_data == 0xDEADBEEF` and `g_test_bss == 0x00000000`.
+  3. Execution to checkpoint: `g_test_data == 0xDEADBEF0` and `g_test_bss == 0xCAFEBABE`.
+  4. **Week 1 MPU Check**: `MPU_TYPE` read `0x00000800` (8 hardware regions supported). Confirms `lm3s6965evb` fully supports the MPU under QEMU, validating machine selection for all milestones through ARINC 653 partitioning.
+- Logged verification report in `docs/milestone0_report.md`.
+
+**Key Learning:** Why initialized data requires separate LMA (Load Memory Address in Flash) and VMA (Virtual/Execution Memory Address in RAM), why the hardware loads SP directly from vector table offset 0 before executing the reset vector, and how Cortex-M enforces Thumb mode via bit 0 of handler addresses.
 
 ---
 
@@ -286,7 +313,7 @@ docs/               requirements.md, traceability.md, architecture.md, memory-ma
 
 ## 12. Definition of Done
 
-- [ ] Boots from reset vector with hand-written startup and linker script
+- [x] Boots from reset vector with hand-written startup and linker script
 - [ ] Preemptive scheduler, semaphore, mutex with inheritance, queue — all demonstrated
 - [ ] Fault tests produce correct decoded reports
 - [ ] Partitioning demo shows both spatial and temporal isolation
