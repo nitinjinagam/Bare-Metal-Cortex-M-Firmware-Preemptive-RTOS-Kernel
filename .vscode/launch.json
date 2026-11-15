@@ -7,29 +7,19 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/kernel.elf",
       "args": [],
-      "stopAtEntry": true,
+      "stopAtEntry": false,
       "cwd": "${workspaceFolder}",
       "environment": [],
       "externalConsole": false,
+      "preLaunchTask": "Start QEMU (GDB Server)",
       "MIMode": "gdb",
       "miDebuggerPath": "C:/ProgramData/chocolatey/lib/gcc-arm-embedded/tools/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-gdb.exe",
-      "miDebuggerServerAddress": "localhost:1234",
-      "preLaunchTask": "Build Kernel",
+      "miDebuggerServerAddress": "127.0.0.1:1234",
       "setupCommands": [
         {
           "description": "Enable pretty-printing for gdb",
           "text": "-enable-pretty-printing",
           "ignoreFailures": true
-        },
-        {
-          "description": "Set breakpoint at Reset_Handler",
-          "text": "break Reset_Handler",
-          "ignoreFailures": false
-        },
-        {
-          "description": "Set breakpoint at main",
-          "text": "break main",
-          "ignoreFailures": false
         }
       ]
     },
