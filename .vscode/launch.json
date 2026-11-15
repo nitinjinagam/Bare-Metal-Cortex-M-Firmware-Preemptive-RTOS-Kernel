@@ -1,0 +1,49 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug RTOS on QEMU (GDB)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/kernel.elf",
+      "args": [],
+      "stopAtEntry": true,
+      "cwd": "${workspaceFolder}",
+      "environment": [],
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "C:/ProgramData/chocolatey/lib/gcc-arm-embedded/tools/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-gdb.exe",
+      "miDebuggerServerAddress": "localhost:1234",
+      "preLaunchTask": "Build Kernel",
+      "setupCommands": [
+        {
+          "description": "Enable pretty-printing for gdb",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        },
+        {
+          "description": "Set breakpoint at Reset_Handler",
+          "text": "break Reset_Handler",
+          "ignoreFailures": false
+        },
+        {
+          "description": "Set breakpoint at main",
+          "text": "break main",
+          "ignoreFailures": false
+        }
+      ]
+    },
+    {
+      "name": "Cortex-Debug (QEMU)",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "qemu",
+      "executable": "${workspaceFolder}/build/kernel.elf",
+      "cpu": "cortex-m3",
+      "machine": "lm3s6965evb",
+      "cwd": "${workspaceFolder}",
+      "gdbPath": "C:/ProgramData/chocolatey/lib/gcc-arm-embedded/tools/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-gdb.exe",
+      "preLaunchTask": "Build Kernel"
+    }
+  ]
+}

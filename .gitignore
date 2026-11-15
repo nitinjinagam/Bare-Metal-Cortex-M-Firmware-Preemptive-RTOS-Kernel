@@ -9,7 +9,9 @@ bin/
 *.d
 
 # Editor & OS files
-.vscode/
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
 .idea/
 *.swp
 *~
