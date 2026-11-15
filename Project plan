@@ -1,0 +1,187 @@
+Project 1: Bare-Metal Cortex-M Firmware and a Preemptive RTOS Kernel from Scratch
+Project plan · Prepared for Nitin Jinagam · November 2026
+1. Summary
+You will write, from the reset vector upward, the firmware and a small preemptive real-time kernel for an ARM Cortex-M processor, running entirely under QEMU. No vendor HAL, no CMSIS drivers, no FreeRTOS. You write the startup code, the linker script, the UART and SysTick drivers, the context switch in assembly, the scheduler, the synchronization primitives and the fault handlers. Then you extend the kernel with ARINC 653-style time and memory partitioning, and you wrap the whole thing in certification-style engineering discipline: numbered requirements, traced tests and measured coverage.
+The goal is not to build a better RTOS than FreeRTOS. The goal is to be able to say, truthfully and in detail, "I know what happens between the reset vector and the first task running, and what happens inside a context switch," and to have a public repository that proves it.
+2. Why this project works for your target employers
+•	Chipset companies (Qualcomm, AMD, Nvidia): firmware and bring-up roles test exactly this: boot flow, interrupts, linker scripts, memory maps, register-level driver code, debugging crashes without a debugger UI.
+•	Aerospace (Collins and similar): partitioned RTOS concepts (ARINC 653), determinism, no dynamic allocation after init, requirements traceability and structural coverage are daily vocabulary.
+•	It complements your Aptiv work. Your resume already shows multithreading, memory debugging and signal chains in production. This project shows the layer underneath.
+3. Scope and non-goals
+In scope:
+•	Cortex-M boot, vector table, linker script, C runtime initialization.
+•	Polled and interrupt-driven UART, SysTick timebase.
+•	Preemptive priority scheduler with round-robin among equal priorities.
+•	Counting semaphore, mutex with priority inheritance, fixed-size message queue.
+•	Stack overflow detection, HardFault and MemManage decoding, panic dump.
+•	ARINC 653-style partitioning: fixed major frame, per-partition time windows, MPU-enforced memory isolation.
+•	Host-side unit tests for portable logic, coverage measurement, CI that boots the image in QEMU.
+Non-goals (do not get distracted):
+•	SMP, networking, filesystems, dynamic loading, tickless idle, floating point context saving.
+•	Matching any existing RTOS API. Design your own small, clean API.
+•	Real hardware. Everything runs in QEMU.
+4. Environment and tooling
+•	Toolchain: arm-none-eabi-gcc, arm-none-eabi-gdb, binutils, CMake, Ninja.
+•	Emulator: qemu-system-arm. Start with -machine lm3s6965evb (Cortex-M3, very well documented) for milestones 0 to 5. For the MPU milestone, check that your chosen machine exposes the MPU by reading MPU_TYPE at 0xE000ED90; if it reads zero, move to -machine mps2-an386 (Cortex-M4) and re-point your UART driver. Decide this in week 1, not week 6.
+•	Host tests: GCC or Clang on Linux, Unity or GoogleTest, gcov/lcov.
+•	Debug loop: qemu-system-arm -machine <m> -kernel build/kernel.elf -nographic -semihosting-config enable=on -S -gdb tcp::1234, then arm-none-eabi-gdb build/kernel.elf and target remote :1234.
+•	Static analysis: cppcheck, clang-tidy, -Wall -Wextra -Werror, and a MISRA-C-inspired rule subset you choose and document.
+•	CI: GitHub Actions that builds the firmware, runs host tests, boots QEMU with a timeout and checks UART output against an expected log.
+Important honesty note on measurement: QEMU is not cycle-accurate. Do not report "cycles" you did not measure. Report instruction counts (use -icount and a QEMU TCG plugin such as libinsn) and label them clearly as emulated instruction counts.
+5. Repository layout
+•	boot/ : startup.c (vector table, Reset_Handler), linker.ld.
+•	arch/cortex-m/ : context_switch.S, port.c (SysTick, PendSV, SVC setup), fault.c, mpu.c.
+•	kernel/ : task.c, sched.c, list.c, sem.c, mutex.c, queue.c, partition.c, time.c.
+•	drivers/ : uart.c, systick.c.
+•	lib/ : kprintf.c, ringbuf.c, assert.c.
+•	tests/host/ : unit tests for list, ring buffer, queue and scheduler decision logic.
+•	tests/qemu/ : expected UART logs and the runner script.
+•	docs/ : requirements.md, traceability.md, architecture.md, memory-map.md, diagrams.
+•	.github/workflows/ci.yml.
+Rule: everything in kernel/ and lib/ must be architecture-independent C that compiles and unit-tests on the host. All Cortex-M specifics live in arch/. This is what makes host-side coverage possible.
+6. Milestones
+Plan for roughly 8 weeks at 8 to 10 hours per week. Each milestone has an acceptance test; do not move on until it passes.
+Milestone 0 (week 1): Boot to main
+Build:
+•	Linker script with FLASH and RAM regions matching the machine's memory map, symbols for _stext, _etext, _sdata, _edata, _sbss, _ebss, _estack, and a separate region reserved for task stacks.
+•	Vector table: initial MSP, Reset, NMI, HardFault, MemManage, BusFault, UsageFault, SVCall, PendSV, SysTick and the device IRQs you need. Default handler loops forever.
+•	Reset_Handler: copy .data from flash to RAM, zero .bss, call main.
+Acceptance:
+•	GDB breakpoint at Reset_Handler hits, you can single-step to main, and .data variables have their initial values.
+•	A test global in .data and one in .bss show correct values in GDB.
+Learn: what the C runtime assumes, why .data needs an LMA and a VMA, why the stack pointer is loaded from the first vector table word.
+Milestone 1 (week 2): UART, SysTick, panic
+Build:
+•	UART driver: init, polled TX, then interrupt-driven RX and TX with a ring buffer. Read the device's register description and write the driver from it.
+•	A small kprintf supporting %d %u %x %s %c. No malloc, no libc printf.
+•	SysTick at 1 kHz with a global tick counter.
+•	panic() that prints a message, file and line, and halts. ASSERT() built on it.
+Acceptance:
+•	Output appears over UART in QEMU. Ticks increment at the expected rate relative to QEMU's clock. A deliberate assert failure prints and halts.
+Milestone 2 (week 3): Tasks and the context switch
+Build:
+•	TCB: saved stack pointer, state, priority, base priority, delay counter, list node, name, stack base and size.
+•	Initial stack frame construction per task: xPSR with the Thumb bit set (0x01000000), PC set to the task entry, LR set to a task-exit trampoline, R0 set to the argument, plus the software-saved R4 to R11 area.
+•	Start the first task via SVC: set PSP, switch thread mode to use PSP (CONTROL register), and return using EXC_RETURN 0xFFFFFFFD.
+•	PendSV handler in assembly: save R4 to R11 onto the outgoing task's PSP, store PSP in its TCB, call sched_pick_next(), load the incoming task's PSP, restore R4 to R11, return.
+•	Set PendSV to the lowest exception priority and SysTick just above it, using SHPR3 (0xE000ED20). Trigger PendSV by setting PENDSVSET in ICSR (0xE000ED04).
+•	First version: cooperative yield(). Second version: SysTick triggers PendSV for preemption.
+Acceptance:
+•	Two tasks print alternating output under both cooperative and preemptive modes. Registers survive a switch: a test task fills R4 to R11 with a known pattern, yields, and verifies them afterwards.
+Learn: automatic stacking of R0 to R3, R12, LR, PC, xPSR on exception entry; MSP versus PSP; why PendSV is used for switching rather than switching inside SysTick; EXC_RETURN values.
+Milestone 3 (week 4): The scheduler
+Build:
+•	Fixed priority levels (for example 8). Per-priority ready lists and a bitmap of non-empty priorities so picking the next task is O(1) using a count-leading-zeros operation.
+•	Round-robin rotation among equal-priority tasks on each tick (time slice configurable).
+•	task_delay(ticks) with a sleep list ordered by wake time, plus tick-wraparound-safe comparison.
+•	Idle task at the lowest priority.
+•	Critical sections: implement with PRIMASK save and restore, and document exactly which kernel paths use them. Keep them short.
+Acceptance:
+•	Host unit tests prove that the scheduler logic picks the correct task for scripted ready, block and unblock sequences, including wraparound of the tick counter.
+•	On QEMU, a high-priority periodic task preempts a low-priority busy loop and stays periodic.
+Milestone 4 (week 5): Synchronization primitives and priority inheritance
+Build:
+•	Counting semaphore with a priority-ordered wait list and timeouts.
+•	Mutex with ownership checking and priority inheritance, including the transitive case (A blocks on B's mutex, B blocks on C's mutex).
+•	Fixed-size message queue (static storage, copy semantics) with blocking send and receive and timeouts.
+•	A rule: no blocking calls from interrupt context. Provide _from_isr variants where needed.
+Acceptance:
+•	Deliberate priority-inversion demo: low-priority task L holds a mutex, high-priority H waits for it, medium-priority M is CPU-bound. Show without inheritance that H starves, and with inheritance that L is boosted and H finishes promptly. Log timestamps to prove it.
+•	Producer and consumer with a bounded queue pass a stress test that runs for a fixed number of messages with no loss or duplication.
+Milestone 5 (week 6): Robustness and fault handling
+Build:
+•	Stack canary check at every context switch, plus a high-water-mark API.
+•	HardFault handler in assembly that determines which stack was in use (test bit 2 of LR) and passes the stacked frame to a C function that prints R0 to R3, R12, LR, PC, xPSR, then decodes CFSR (0xE000ED28), HFSR (0xE000ED2C), MMFAR (0xE000ED34) and BFAR (0xE000ED38).
+•	Enable the UsageFault, BusFault and MemManage handlers separately. Enable divide-by-zero and unaligned-access traps via CCR.
+•	A set of deliberate fault tests: null dereference, divide by zero, unaligned access, executing from data, stack overflow, bad function pointer. Each must produce a correct, human-readable report pointing to the right instruction.
+Acceptance:
+•	Each fault test produces the expected decoded output, and you can use the printed PC with addr2line to land on the offending source line.
+Milestone 6 (week 7): ARINC 653-style partitioning
+Build:
+•	A static configuration table describing partitions: id, memory regions (code, data, stack), time window length and the tasks that belong to it.
+•	A major frame scheduler: the kernel cycles through partitions in a fixed order, each running only inside its own window. Within a partition, your priority scheduler runs as before. Window boundaries are driven by the tick.
+•	MPU configuration (PMSAv7): on every partition switch, reprogram the MPU regions so a partition can access only its own memory and permitted peripherals. Add a background region policy that denies everything else.
+•	A health monitor: a MemManage fault in a partition does not crash the kernel; it records the fault, marks the partition faulted, and applies a configured recovery action (restart partition or idle it) while other partitions keep their schedules.
+•	Inter-partition communication through kernel-owned sampling ports and queuing ports only (copy through the kernel).
+Acceptance:
+•	Partition A deliberately writes to partition B's memory: it faults, the fault report names partition A, and B's timing and data are unaffected.
+•	Partition A spins forever: it is cut off at its window boundary and B and C still run on schedule. Show timing logs over many major frames to prove temporal isolation.
+Learn: why avionics wants spatial and temporal partitioning, what a major frame is, why the configuration is static, and how this compares to a general-purpose OS.
+Milestone 7 (week 8): Requirements, coverage, CI, documentation
+Build:
+•	requirements.md with numbered requirements (for example SCHED-REQ-004: The kernel shall select the highest-priority ready task in constant time). Around 40 to 60 requirements is plenty.
+•	traceability.md mapping each requirement to the code that implements it and the tests that verify it. A small script that checks that every requirement has at least one test and fails CI otherwise.
+•	Host-side coverage with gcov: statement and branch coverage for kernel/ and lib/. Target at least 90 percent branch coverage on the scheduler, queue and mutex logic. For the scheduler core, go further and document MC/DC-style test cases for its key decisions.
+•	QEMU-based CI test that boots the image, runs all demos and compares the UART log with the expected one.
+•	Final documentation: architecture diagram, memory map, context switch sequence diagram, partition timeline diagram, known limitations.
+•	Benchmarks: emulated instruction count for a context switch, for a semaphore give and take, for a queue send and receive. Report them with the caveat above.
+Acceptance:
+•	A fresh clone builds and passes CI. The README lets a stranger reproduce your demos in under ten minutes.
+7. Key design decisions to make and write down
+Write a short decision record for each:
+•	Static versus dynamic task creation (recommended: static allocation of TCBs and stacks).
+•	Time slice length and tick rate.
+•	Priority ordering convention (lower number is higher priority, or the reverse; be consistent).
+•	Where critical sections are needed and why disabling interrupts is acceptable at those points.
+•	Priority inheritance limits (no priority ceiling in this version, and why).
+•	How partition switching interacts with the tick and with in-flight context switches.
+8. Testing strategy
+•	Host unit tests for pure logic: lists, ring buffer, queue state machine, scheduler decisions, timer wraparound, mutex inheritance chains.
+•	QEMU integration tests: scripted scenarios with expected UART logs.
+•	Negative tests: every error return code is exercised at least once.
+•	Fault-injection tests (Milestone 5) as automated QEMU cases.
+•	Static analysis in CI with zero warnings.
+•	Stress and soak: run the preemptive demo for an extended number of ticks and check invariants (stack canaries intact, no task starved, queue counts consistent).
+9. Common pitfalls
+•	Forgetting that the Thumb bit must be set in the initial xPSR, which causes an immediate fault on the first task switch.
+•	Wrong EXC_RETURN value, which makes the CPU return to the wrong mode or stack.
+•	Stack alignment: the AAPCS requires 8-byte alignment at public interfaces; misaligned task stacks cause subtle bugs with printf and 64-bit arithmetic.
+•	Interrupt priority setup: if SysTick and PendSV have the same priority, or PendSV is not the lowest, you will see context switches inside other ISRs.
+•	Putting a memory barrier in the wrong place: use dsb and isb after writing to the VTOR, CONTROL and MPU registers.
+•	Linker script mistakes that place .data initializers wrongly, which shows up as corrupted globals only after a reset.
+•	Reading QEMU timing as real timing. Use tick counts, not wall-clock, for correctness arguments.
+•	Over-long critical sections that produce jitter you then blame on the scheduler.
+10. Interview talking points you will be able to defend
+•	Walk through the sequence from power-on to the first task running, naming every register and memory region involved.
+•	Explain exactly what the hardware pushes on exception entry and what your PendSV pushes, and why.
+•	Explain priority inversion, show your demo, and explain why inheritance is not the same as a ceiling protocol.
+•	Explain how you decode a HardFault from the stacked PC and CFSR.
+•	Explain spatial versus temporal partitioning, and show how your MPU switch and major frame enforce each.
+•	Explain what your tests do and do not prove, and what MC/DC adds over branch coverage.
+11. Resume bullets (replace the bracketed items with numbers you actually measured)
+•	Built a preemptive RTOS kernel from scratch in C and ARM assembly for Cortex-M under QEMU: PendSV context switch, O(1) priority scheduler, semaphores, queues and priority-inheritance mutexes, with HardFault decoding and stack-overflow detection.
+•	Implemented ARINC 653-style spatial and temporal partitioning using the MPU and a static major-frame schedule, with a health monitor that contains faults per partition.
+•	Established requirement-traced verification: [N] requirements mapped to [M] tests, [X]% branch coverage on kernel logic, CI that boots the image in QEMU and checks output.
+12. Definition of done
+•	☐ Boots from reset vector with hand-written startup and linker script.
+•	☐ Preemptive scheduler, semaphore, mutex with inheritance, queue, all demonstrated.
+•	☐ Fault tests produce correct decoded reports.
+•	☐ Partitioning demo shows both spatial and temporal isolation.
+•	☐ Requirements, traceability and coverage reports committed or generated in CI.
+•	☐ README with architecture diagram, build and run steps, demo logs and an honest limitations section.
+•	☐ You can explain every line of the context switch without looking at it.
+13. References
+•	ARM Architecture Reference Manual, ARMv7-M profile (exception model, PMSAv7, system control block).
+•	ARM Cortex-M3 or Cortex-M4 Generic User Guide (register descriptions).
+•	Joseph Yiu, The Definitive Guide to ARM Cortex-M3 and Cortex-M4 Processors.
+•	Procedure Call Standard for the Arm Architecture (AAPCS).
+•	Read the FreeRTOS Cortex-M port (port.c, portasm.s) and tasks.c after you finish your own, as a comparison, not as a source to copy.
+•	ARINC 653 overview material and an introduction to DO-178C and structural coverage criteria.
+•	QEMU documentation for the ARM system emulator and the chosen machine model.
+14. Learning resources and existing repositories
+No Coursera course is strictly required for this project. The ones below are ordered by how much they help. Check each course's current syllabus and hardware requirements before enrolling, because some assignments in these specializations assume a development board you do not need for this project.
+Coursera courses (University of Colorado Boulder)
+1.	Real-Time Embedded Systems Specialization (Sam Siewert, 4 courses). Most useful for Milestones 3, 6 and 7: scheduling theory and analysis, and the mission-critical design course gives you aerospace vocabulary. Treat the lectures as the value; you do not need to reproduce its assignments.
+2.	Embedded Software and Hardware Architecture (Alex Fosdick). Background on memory, architecture and low-level programming. Intermediate level. Its assignments may expect a dev board, so audit the lectures.
+3.	Introduction to Embedded Systems Software and Development Environments (first course of the Embedded Software Essentials specialization). Optional. It needs no hardware and covers build tooling and workflow, which you probably know already.
+Free material that matters more than any course here: the ARMv7-M Architecture Reference Manual, the Cortex-M3/M4 Generic User Guide and Joseph Yiu's book listed in the references section.
+Existing GitHub repositories to study (after you have designed your own)
+•	Athyo30/EmbeddedForge: a bare-metal Cortex-M3 study track on QEMU's lm3s6965evb covering a libc subset, allocators, a bootloader with vector table relocation and a cooperative scheduler with a hand-written context switch. It includes a debugging journal and links to a follow-up repo, Athyo30/Forge-RTOS.
+•	bedrockrtos/bedrock-core: a small RTOS with a clean split between kernel, architecture layer and board configs, with a QEMU Cortex-M3 target and a static pool allocator. Study its layering.
+•	FreeRTOS demo CORTEX_LM3S6965_GCC_QEMU (inside the FreeRTOS repositories): the official port running on the same QEMU machine, a good reference for startup code and port code once yours works.
+•	rivet-rtos and rivet-arch-cortex-m (Rust, on crates.io and docs.rs): readable documentation of a PendSV context switch and MPU stack isolation on QEMU. Its docs report an MPU on lm3s6965evb with 8 regions, which suggests that machine will work for Milestone 6. Verify this yourself in week 1 by reading MPU_TYPE.
+•	Zain-Naqvi-tech/cortex-m4-rtos-kernel: a preemptive kernel for real MSP432 hardware under Keil. Only useful for its explanation of the PendSV switch, since it is hardware-specific.
+•	renatosoriano/Coursera_Real-Time-Embedded-Systems-Specialization: one learner's notes and assignments for the specialization above. Read it for orientation only; do not copy graded work.
+What this means for you
+In the searches I did, I found cooperative or basic preemptive kernels on QEMU, but none combining ARINC 653-style MPU partitioning, requirement traceability and measured coverage on a QEMU target. That combination is what should set your repository apart.
+Rules for using other people's code: design and build yours first, read theirs afterwards to compare, check each license, never paste code you do not understand, and credit inspirations in your README.
