@@ -47,14 +47,14 @@
 /* ------------------------------------------------------------------ */
 /*  Ring buffers: 64 bytes TX, 64 bytes RX                             */
 /* ------------------------------------------------------------------ */
-#if 0
+#if 1
 static uint8_t   tx_storage[64];
 static uint8_t   rx_storage[64];
 #endif
 static ringbuf_t tx_rb;
 static ringbuf_t rx_rb;
 
-#if 1
+#if 0
 // polled
 void uart0_init(void)
 {
@@ -74,7 +74,7 @@ void uart0_init(void)
 }
 #endif
 
-#if 0
+#if 1
 // Interrupt-driven
 void uart0_init(void)
 {
@@ -134,7 +134,7 @@ int uart0_putc(char c)
         return rc;
     }
 
-    if (!(UART0_IMSC & UART_IMSC_TXIM)) {
+    if (!(UART0_FR & UARTFR_TXFF)) {
         uint8_t byte;
         if (rb_get(&tx_rb, &byte) == 0) {
             UART0_DR = (uint32_t)byte;

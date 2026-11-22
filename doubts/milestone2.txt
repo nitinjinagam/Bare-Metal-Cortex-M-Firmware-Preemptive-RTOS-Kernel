@@ -1,0 +1,41 @@
+1. what does SVC mean?
+Supervisor Call (SVC) is a special ARM assembly instruction that triggers a synchronous CPU exception (SVC_Handler), allowing unprivileged user/application tasks to safely request privileged services (like system calls) from the OS kernel.
+Even though you are running "bare metal" (with no pre-made Linux or Windows underneath), your code is becoming the OS kernel hence we need SVC and handlers. Once the os is built other user space progs will use this
+
+2. The kernel boots on Main Stack Pointer (MSP) right, this part is implemented in linker.ld or startup.c?
+linker.ld: Calculates the top address of your Main Stack in SRAM (e.g., _estack = ORIGIN(RAM) + LENGTH(RAM);).
+startup.c: Puts &_estack as the very first entry (index 0) of your vector table in Flash.
+
+3. Purpose of PendSV?
+We use PendSV so that context switching does not interfere with urgent hardware interrupts. Because PendSV is configured with the lowest possible priority, two important things happen: Hardware interrupts always go first and hardware interrupts can even interrupt PendSV.
+
+4. ARM GP cpu registers:
+R0-R15 are arm's cpu registers
+
+R0-R12: 13 general purpose registers
+Note: 
+R0-R3: hold function arguments and return values and automatically saved by hardware during interrupts
+R4–R11: must be saved manually by your RTOS context switcher
+R12: Scratch register also automatically saved by hardware
+R13: stack pointer (SP)
+R14: Link register (LR)
+R15: Program counter (PC)
+
+5. MSP and PSP:
+MSP (Main Stack Pointer): Used by the kernel at boot and automatically used by all hardware interrupts and exceptions
+PSP (Process Stack Pointer): Used by application tasks/processes running in Thread mode
+There is only one msp but each user process have their own psp. the address pf the psp for each process is part of the proceses meta data
+
+6. What is auto stacking? 
+Auto-stacking (hardware stacking) is a built-in Cortex-M feature where the CPU hardware automatically saves 8 key registers onto the active stack (PSP or MSP) the instant an interrupt or SVC exception occurs—before running a single line of your handler code.
+The 8 Registers: xPSR (program status register), PC, LR, R0-R3, R12
+
+7. What are SHPR's?
+SHPR stands for System Handler Priority Register. It is a single 32-bit register split into four 8-bit slots used to set the interrupt priorities of core ARM system exceptions.
+SHPR3 stores Systick and PendSV interrupts.
+Bits [31:24] (Top 8 bits): Sets the priority of SysTick 
+Bits [23:16] (Next 8 bits): Sets the priority of PendSV
+
+8. What is a naked attribute?
+__attribute__((naked)) tells GCC: "Do not generate any automatic C prologue/epilogue—I am writing 100% raw assembly inside this function myself."
+

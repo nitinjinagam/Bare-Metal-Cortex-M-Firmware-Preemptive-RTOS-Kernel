@@ -32,21 +32,27 @@ add_link_options(
 )
 
 set(SOURCES
+    arch/cortex-m/context_switch.S
     boot/startup.c
     drivers/systick.c
     drivers/uart.c
     lib/ringbuf.c
     lib/kprintf.c
     lib/assert.c
+    arch/cortex-m/port.c
+    kernel/sched.c
+    kernel/task.c
     main.c
 )
 
 add_executable(kernel.elf ${SOURCES})
 
 set(DIRS
+arch/cortex-m
 drivers
 lib
 boot
+kernel
 )
 
 target_include_directories(kernel.elf PRIVATE ${DIRS})

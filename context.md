@@ -198,20 +198,45 @@ Build command: cmake --build build
 
 ---
 
-### Milestone 2 — Week 3: Tasks and the Context Switch
-**Build:**
-- TCB: saved SP, state, priority, base priority, delay counter, list node, name, stack base and size
-- Initial stack frame per task: `xPSR = 0x01000000` (Thumb bit set), PC = task entry, LR = exit trampoline, R0 = arg, plus software-saved R4–R11 area
-- First task start via SVC: set PSP, switch thread mode to PSP via CONTROL register, return using `EXC_RETURN = 0xFFFFFFFD`
-- PendSV handler in assembly: save R4–R11 on outgoing task's PSP → store PSP in TCB → `sched_pick_next()` → load incoming PSP → restore R4–R11 → return
-- PendSV at **lowest** exception priority, SysTick just above, via `SHPR3 (0xE000ED20)`. Trigger via `PENDSVSET` in `ICSR (0xE000ED04)`
-- Phase 1: cooperative `yield()`. Phase 2: SysTick triggers PendSV for preemption.
+### Milestone 2 — Week 3: Tasks and the Context Switch ✅ (COMPLETED)
+**Status:** Completed, verified, and running on QEMU.
 
 **Acceptance:**
 - Two tasks print alternating output under both cooperative and preemptive modes
 - Registers survive a switch: test task fills R4–R11 with known pattern, yields, verifies them afterward
 
-**Learn:** Hardware auto-stacking (R0–R3, R12, LR, PC, xPSR); MSP vs PSP; why PendSV not SysTick for switching; EXC_RETURN values.
+**What Was Built:**
+- **Task Control Block (`kernel/task.h`, `kernel/task.c`)**:
+  - `tcb_t` struct layout with `sp` as the first word (offset 0) for single-instruction assembly access.
+  - Tracking fields: `state`, `priority`, `base_priority`, `delay`, `name`, `stack_base`, and `stack_size`.
+  - Static task creation (`task_create`) preparing an 8-byte AAPCS-aligned stack frame.
+  - Stack frame initialization:
+    - Hardware auto-stacked frame: `xPSR = 0x01000000` (Thumb bit set), `PC = entry`, `LR = task_exit_error`, `R0 = arg`, and `R1-R3, R12` zeroed.
+    - Software-saved frame: `R4-R11` initialized to 0.
+- **Assembly PendSV Context Switch (`arch/cortex-m/context_switch.S`)**:
+  - Hand-crafted ARM Thumb assembly handler bound to `PendSV_Handler` in the vector table.
+  - Disables interrupts (`CPSID I`) during critical context save/restore.
+  - Reads active `PSP` and pushes callee-saved registers (`STMDB R0!, {R4-R11}`).
+  - Updates outgoing task's `tcb->sp` at offset 0.
+  - Calls `sched_pick_next()` to select the next ready TCB.
+  - Updates `g_current_task`, loads incoming task's `tcb->sp`, and pops callee-saved registers (`LDMIA R0!, {R4-R11}`).
+  - Writes back updated `PSP`, re-enables interrupts (`CPSIE I`), and returns with `EXC_RETURN = 0xFFFFFFFD` (Thread mode on PSP).
+- **Port and Startup Layer (`arch/cortex-m/port.h`, `arch/cortex-m/port.c`)**:
+  - Configured exception priorities in `SHPR3 (0xE000ED20)`: `PendSV` at lowest priority (`0xFF`), `SysTick` just above (`0xE0`).
+  - Implemented `port_yield()` triggering `PENDSVSET` in `ICSR (0xE000ED04)` accompanied by `dsb` and `isb` memory barriers.
+  - Implemented `naked` `SVC_Handler` to launch the first task: loads first task's stack pointer into `PSP`, configures `CONTROL` register (bit 1 = PSP, Thread mode), sets `LR = 0xFFFFFFFD`, and returns to start execution.
+- **Round-Robin Task Scheduler (`kernel/sched.h`, `kernel/sched.c`)**:
+  - Implemented round-robin task picking across active ready tasks.
+- **Register Survival Verification (`main.c`)**:
+  - Dedicated test task (`task_reg_test`) loading unique sentinel values (`0x44444444`, `0x55555555`, `0x66666666`, `0x88888888`, etc.) into `R4-R11`.
+  - Yields CPU, allowing other tasks to execute and touch registers, then reads back and verifies registers upon resumption.
+
+**How We Achieved and Verified It:**
+- Verified cooperative multi-tasking: `TaskA` and `TaskB` voluntarily calling `task_yield()` alternating indefinitely with clean UART output.
+- Verified preemptive multi-tasking: `SysTick_Handler` issuing `port_yield()` to preempt running tasks asynchronously.
+- Verified register preservation: `task_reg_test` continuously validated all callee-saved registers across switches, logging `REG TEST PASS: R4=0x44444444 R5=0x55555555 R6=0x66666666 R8=0x88888888` on every scheduling round with zero corruption.
+
+**Key Learning:** Hardware exception frame auto-stacking (`R0-R3, R12, LR, PC, xPSR`) vs software stack preservation (`R4-R11`), separating kernel execution on `MSP` from user tasks on `PSP`, why `PendSV` must be at the lowest exception priority to prevent context switching inside higher-priority ISRs, and using `EXC_RETURN` values (`0xFFFFFFFD`) to control stack and privilege transition upon exception exit.
 
 ---
 

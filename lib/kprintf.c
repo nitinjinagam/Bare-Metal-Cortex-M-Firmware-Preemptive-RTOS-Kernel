@@ -9,11 +9,11 @@
 
 static void kputc(char c)
 {
-    #if 1
+    #if 0
     uart0_putc_polled(c);    /* always polled — works even during panic */
     #endif
 
-    #if 0
+    #if 1
     uart0_putc(c);
     #endif
 }

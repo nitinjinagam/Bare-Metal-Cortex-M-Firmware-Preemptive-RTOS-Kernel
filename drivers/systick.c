@@ -1,4 +1,6 @@
 #include "systick.h"
+#include "port.h"
+#include "task.h"
 #include <stdint.h>
 
 /* SysTick registers */
@@ -37,8 +39,10 @@ uint32_t systick_get_ticks(void)
 void SysTick_Handler(void)
 {
     g_tick_count++;
-    /*
-     * Future milestone: call sched_tick() here to trigger preemption.
-     * For now, just count.
-     */
+
+    /* Only trigger preemption if the scheduler has started and a task is running */
+    if (g_current_task != (void *)0) {
+        /* Request a PendSV exception for preemption */
+        port_yield();
+    }
 }

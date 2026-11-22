@@ -14,6 +14,7 @@ extern int main(void);
 /* External interrupt handlers */
 extern void UART0_IRQHandler(void);
 extern void SysTick_Handler(void);
+extern void SVC_Handler(void);
 
 /* Default exception / interrupt handler */
 void Default_Handler(void)
@@ -52,7 +53,7 @@ void Reset_Handler(void)
 
 /*
 System Exceptions:
-16 entries (Initial MSP stack pointer + 15 architectural Cortex-M exception vectors).
+16 entries (Initial Main Stack Pointer (MSP) stack pointer + 15 architectural Cortex-M exception vectors).
 
 External Interrupts:
 Cortex-M3 architecture specifies support for up to 240 external IRQs.
@@ -69,9 +70,10 @@ void HardFault_Handler(void)  __attribute__((weak, alias("Default_Handler")));
 void MemManage_Handler(void)  __attribute__((weak, alias("Default_Handler")));
 void BusFault_Handler(void)   __attribute__((weak, alias("Default_Handler")));
 void UsageFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
-void SVC_Handler(void)        __attribute__((weak, alias("Default_Handler")));
 void DebugMon_Handler(void)   __attribute__((weak, alias("Default_Handler")));
-void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler")));
+// Actual definition for the PendSV_Handler is in arch/cortex-m/context_switch.S and 
+// the linker automatically finds a stronger alias and links it to the implemenation
+void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler"))); 
 void IRQ0_Handler(void)      __attribute__((weak, alias("Default_Handler"))); 
 void IRQ1_Handler(void)      __attribute__((weak, alias("Default_Handler"))); 
 void IRQ2_Handler(void)      __attribute__((weak, alias("Default_Handler"))); 
@@ -142,7 +144,7 @@ typedef void (*const vector_table_entry_t)(void);
 /* Vector Table placed in .isr_vector section */
 __attribute__((section(".isr_vector"), used))
 const vector_table_entry_t g_vector_table[] = {
-    (vector_table_entry_t)&_estack,         /* Top of Stack (Initial MSP) */
+    (vector_table_entry_t)&_estack,         /* Top of Stack (Initial Main Stack Pointer (MSP)) */
     Reset_Handler,                          /* Reset Handler */
     NMI_Handler,                            /* NMI Handler */
     HardFault_Handler,                      /* Hard Fault Handler */
@@ -156,7 +158,7 @@ const vector_table_entry_t g_vector_table[] = {
     SVC_Handler,                            /* SVCall Handler */
     DebugMon_Handler,                       /* Debug Monitor Handler */
     0,                                      /* Reserved */
-    PendSV_Handler,                         /* PendSV Handler */
+    PendSV_Handler,                         /* PendSV Handler (Pendable Service Call , pendable means maskable)*/
     SysTick_Handler,                         /* SysTick Handler */
     IRQ0_Handler,                            /* IRQ 0: GPIO Port A */
     IRQ1_Handler,                            /* IRQ 1: GPIO Port B */

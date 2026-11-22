@@ -9,8 +9,8 @@ MEMORY
 }
 
 /* Stack and heap configuration */
-_min_stack_size = 2K;  /* Minimum MSP stack size */
-_estack = ORIGIN(RAM) + LENGTH(RAM); /* Top of RAM (MSP initial value) */
+_min_stack_size = 2K;  /* Minimum Main Stack Pointer (MSP) stack size */
+_estack = ORIGIN(RAM) + LENGTH(RAM); /* Top of RAM (Main Stack Pointer (MSP) initial value) */
 
 SECTIONS
 {
@@ -70,7 +70,7 @@ SECTIONS
         _etask_stacks = .;
     } > RAM
 
-    /* User stack check to ensure RAM has enough space for MSP */
+    /* User stack check to ensure RAM has enough space for Main Stack Pointer (MSP) */
     ._check_stack :
     {
         . = ALIGN(8);
