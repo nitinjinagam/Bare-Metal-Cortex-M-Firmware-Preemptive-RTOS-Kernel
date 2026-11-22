@@ -1,0 +1,62 @@
+1.What is lm3s6965evb?
+lm3s6965evb stands for the "LM3S6965 Evaluation Board" (EVB), which is the complete circuit board built around the LM3S6965 chip.
+
+2. Can we fix any system clock freq we want?
+No, you cannot pick just any arbitrary frequency—you are limited to the specific clock frequencies the LM3S6965's internal clock hardware can physically generate (up to a maximum of 50 MHz). By default it is 12MHz
+
+3. Even the baud is 115200 by default right, can we set it manually?
+No, the baud rate is not 115,200 by default. You set the baud rate inside your (usually in a function like uart_init() that runs right after main() starts). We specifically dont mention 115200 as the baud rate anywhere, we calculate the values of uart registers using the baude rate divisor (BRD) formula.
+
+4. What is UART?
+UART is an asynchronous serial communication protocol. Asynchronous because the MPU's using UART dont share a common clock signal to sync their data transfer.
+
+It commonly uses two data lines:
+- TX: Transmit.
+- RX: Receive.
+The TX of one device connects to the RX of the other device, and vice versa.
+Usually, a common ground is also required.
+
+How UART sends data?
+UART sends data in frames.
+A typical UART frame contains:
+1. Start bit.
+2. Data bits.
+3. Optional parity bit.
+4. Stop bit or bits.
+
+A common configuration is 8N1:
+- 8 data bits.
+- N = No parity.
+- 1 stop bit.
+The receiver waits for the start bit and samples the data bits at the configured baud rate.
+
+Note: UART0, UART1, UART2 (Hardware Peripherals): These are simple, non-programmable digital logic circuits (made of basic logic gates, counters, and shift registers) sitting next to the CPU inside the same silicon chip. They just run the uart protocol for cpu thats it.
+
+5. Polling versus Interrupt-Driven Peripheral Handling
+This is about how the CPU detects and responds to events from hardware peripherals.
+Polling:
+Polling means the CPU continuously checks a hardware status register to see whether an event has occurred. The CPU keeps checking even when no new data is available hence wasting cpu resources, but is simpler to implement
+
+Interrupt-driven handling:
+Flow: 
+Main program executing -> Peripheral generates interrupt -> CPU saves execution context and enters ISR -> ISR handles the event -> Return to main program.
+
+It uses lesser cpu resources, but is harder to implement.
+
+5. what is ringbuf?
+A ringbuf (ring buffer or circular buffer) is a fixed-size data queue in memory that wraps around from the end back to the beginning like a circle. Why we need this buffer? Because UART is asynchronous, it becomes a standard producer-consumer problem where the Tx MPU fills the buffer and Rx MPU reads one by one when ready. How ringbuf works? We store 2 pointers 1. Writer pointer which is also the head, and 2. Reader pointer which is also the tail. Write at tail and read from head in FIFO order
+
+Working Analogy:
+Think of it like a hotel key card dispenser:
+buf = the physical rack of slots (the memory address of the array)
+head = "we've handed out 1,047 cards total"
+head & mask = slot number 1047 % 64 = 23 ← where to actually put/get the card
+
+Note: A%B == A&(B-1) when B is 2^n for all A,B belonging to +ve integers
+
+6. What is kprintf?
+kprintf is nothing but the printf() function call. Usually we have printf function which is a function call in C whose implementation is stored in stdio.h and write() is a system call that printf uses in its implementation. Since we are using bare metal there is no os and there is no system calls. We have our own variadic function call kprintf which uses uart0_putc() as the system call.
+
+
+
+

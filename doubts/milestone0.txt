@@ -1,0 +1,59 @@
+1. what is LM3S6965?
+The LM3S6965 is a 32-bit ARM Cortex-M3 microcontroller. Key Specifications: 32-bit ARM Cortex-M3 running at up to 50 MHz,
+256 KB of Flash memory and 64 KB of SRAMUp to 42 general-purpose I/O (GPIO) pins housed in a 100-pin LQFP package,
+Integrated 10/100 Ethernet MAC and PHY, 3 UARTs, 2 I2C interfaces, and 1 SSI/SPI controller.
+
+2. What is QEMU and how are we using it?
+QEMU acts as an emulator that lets you run firmware compiled for the LM3S6965 directly on your PC without needing the physical microcontroller chip,
+QEMU translates the 32-bit ARM Cortex-M3 instructions into instructions your PC's processor can run natively,
+It emulates the LM3S6965's 256 KB Flash, 64 KB RAM, timers, UART serial ports, and Ethernet controller in software.
+
+3. what is ARINC 653?
+ARINC 653 is a software specification for space and time partitioning in safeety-critical os. It defines how multiple applications of different safety levels
+ can safely share a single computer without interfering with one another.
+
+4. why the hardware loads SP directly from vector table offset 0 before executing the reset vector?
+The hardware loads the Stack Pointer (SP) first because your program needs a working memory workspace 
+(the stack) before it can safely execute any instructions. On ARM Cortex-M chips, 
+even the very first line of startup code (the Reset Handler) might call functions or handle an immediate error, 
+which requires pushing data onto the stack—without a valid SP already loaded, the chip would immediately crash.
+
+5. what is thumb mode?
+Thumb mode is an ARM processor state that executes compact 16-bit instructions instead of standard 32-bit instructions.
+It is used to dramatically reduce the memory size of compiled programs—crucial for microcontrollers with limited Flash memory.
+It is used by adding -mthumb as compiler flag.
+
+6. what is systick?
+SysTick (System Tick Timer) is a built-in 24-bit countdown timer integrated directly into every ARM Cortex-M processor core, including the LM3S6965.
+We first load a value and after evry cycle, the counter goes down and when the val becomes 0, it raises an SysTick interrupt
+ and automatically reloads the starting number to repeat the cycle indefinitely.
+
+7. Why hardcode RAM/Flash addresses and segment sizes?
+Physical Addresses: The chip's physical Flash (0x00000000) and SRAM (0x20000000) locations are fixed in silicon. The linker has no way of knowing where physical hardware begins unless we declare them in the MEMORY block.
+Segment Sizes: We did not hardcode the sizes of .text, .data, or .bss! The linker computes their sizes automatically from your code. We only specified the chip's total physical capacity (256K and 64K) so the linker knows where memory ends and can warn you if your code overflows the chip.
+
+8. How did we implement the vector table without writing all the ISRs yet?
+We wrote a single dummy handler, Default_Handler(), containing an infinite loop:
+c
+void Default_Handler(void) { while(1); }
+Using GCC's __attribute__((weak, alias("Default_Handler"))), we pointed every unwritten exception (NMI, HardFault, SysTick, etc.) to Default_Handler.
+Why this works: The vector table is fully populated and valid for the CPU from day one. Later (in Milestone 1 & 2), when you write a real SysTick_Handler() or PendSV_Handler(), your function automatically overrides the weak alias without having to touch the vector table table array.
+
+9. Are we using the LM3S6965 memory map?
+Yes, we are using the exact addresses you mentioned:
+Flash: ORIGIN = 0x00000000, LENGTH = 256K 
+→
+→ covers 0x00000000 to 0x0003FFFF.
+SRAM: ORIGIN = 0x20000000, LENGTH = 64K 
+→
+→ covers 0x20000000 to 0x2000FFFF.
+Why you saw 0x20010000 for _estack: Cortex-M uses a full-descending stack (it decrements the pointer before storing data). The initial stack pointer is therefore set to the first byte past the end of RAM (0x20000000 + 64KB = 0x20010000). The very first PUSH decrements it to 0x2000FFFC, safely inside RAM.
+Any other small addresses you saw (e.g. 0x20000000 to 0x2000000c) are where the linker placed your specific variables (g_test_data, g_test_bss) inside that 64KB RAM window.
+
+10. What does $pc = 0x4e mean?
+$pc is the Program Counter register (it points to the exact CPU instruction currently being executed).
+0x4e is the physical flash address of that instruction:
+Our Reset_Handler starts at address 0x48.
+The function prologue (setting up registers/stack) takes 6 bytes (0x48 + 6 = 0x4e).
+When GDB stopped at your first C line (uint32_t *src = &_sidata;), the CPU was halted at Flash address 0x0000004e.
+

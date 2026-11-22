@@ -99,6 +99,12 @@ docs/               requirements.md, traceability.md, architecture.md, memory-ma
 
 ---
 
+## Build Commands:
+
+Configue Command: cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="cmake/arm-none-eabi.cmake" -DCMAKE_MAKE_PROGRAM="C:/ProgramData/chocolatey/bin/ninja.exe"
+
+Build command: cmake --build build
+
 ## 6. Milestones
 
 **~8 weeks at 8–10 hours/week. Do not advance until the acceptance test passes.**
@@ -150,11 +156,45 @@ docs/               requirements.md, traceability.md, architecture.md, memory-ma
 - `kprintf` supporting `%d %u %x %s %c` — no malloc, no libc printf
 - SysTick at 1 kHz with global tick counter
 - `panic()` printing message + file + line, then halt. `ASSERT()` built on it.
+### Milestone 1 — Week 2: UART, SysTick, panic ✅ (COMPLETED)
+**Status:** Completed, verified, and running on QEMU.
 
 **Acceptance:**
 - Output appears over UART in QEMU
 - Ticks increment at expected rate relative to QEMU's clock
 - Deliberate assert failure prints and halts
+**What Was Built:**
+- **Generic Lock-Free Ring Buffer (`lib/ringbuf.h`, `lib/ringbuf.c`)**:
+  - Power-of-2 sized byte ring buffer using fast bitwise masking (`head & mask`) avoiding runtime division/modulo.
+  - Natural unsigned 32-bit integer arithmetic wraparound for `head` and `tail` ensuring correct differential calculation (`head - tail`) across 32-bit counter overflow boundaries.
+- **UART Driver (`drivers/uart.h`, `drivers/uart.c`)**:
+  - Implemented register-level driver for Stellaris LM3S6965 UART0 (`0x4000C000`) without vendor libraries.
+  - Configured baud rate (115200 8N1 at 16 MHz system clock: `IBRD = 6`, `FBRD = 33`, `LCRH = 8 bits, FIFOs enabled`).
+  - Polled TX fallback (`uart0_putc_polled`) checking the Transmit FIFO Full flag (`UARTFR_TXFF`).
+  - Interrupt-driven RX and TX backed by 64-byte ring buffers (`tx_rb` and `rx_rb`).
+  - `UART0_IRQHandler` hooked to NVIC IRQ 5; manages FIFO thresholds via `UART0_IFLS` and interrupt masks/clears via `UART0_IMSC`, `UART0_MIS`, and `UART0_ICR`.
+- **Formatted Kernel Printf (`lib/kprintf.h`, `lib/kprintf.c`)**:
+  - Standalone, zero-allocation mini-`printf` (`kprintf`, `kvprintf`) with no standard libc dependencies.
+  - Supports format specifiers: `%d` (signed decimal), `%u` (unsigned decimal), `%x`/`%X` (hexadecimal), `%s` (strings), `%c` (characters), and `%%`.
+- **SysTick Timer Driver (`drivers/systick.h`, `drivers/systick.c`)**:
+  - Configured ARM Cortex-M SysTick registers (`SYST_CSR`, `SYST_RVR`, `SYST_CVR`) for 1 kHz timebase (16,000 clock cycles per reload at 16 MHz).
+  - Interrupt handler (`SysTick_Handler`) increments global atomic `g_tick_count`.
+  - Millisecond query API: `systick_get_ticks()`.
+- **Kernel Panic and Assertion Framework (`lib/assert.h`, `lib/assert.c`)**:
+  - `panic(msg, file, line)` prints diagnostics over UART and permanently disables interrupts before halting with `wfi`.
+  - `ASSERT(expr)` macro automatically captures file path, line number, and expression string.
+- **Interrupt Vector Table (`boot/startup.c`)**:
+  - Expanded vector table with all standard Cortex-M3 system exceptions and 64 external IRQs, binding `UART0_IRQHandler` to IRQ 5 and `SysTick_Handler` to exception 15.
+
+**How We Achieved and Verified It:**
+- Cleanly compiled bare-metal ELF using CMake + Ninja and `arm-none-eabi-gcc`.
+- Booted `kernel.elf` under QEMU (`qemu-system-arm -machine lm3s6965evb -kernel build/kernel.elf -nographic`).
+- Verified UART initialization and string transmission (`=== RTOS Kernel -- Milestone 1 ===`).
+- Verified SysTick operation via a calibrated delay spin loop, measuring ticks elapsed (`Ticks elapsed during spin: 1`).
+- Validated formatting engine across signed negative integers, unsigned integers, hex numbers, strings, and characters (`Formats: d=-42 u=42 x=abcd s=hello c=K`).
+- Intentionally tripped an assertion (`ASSERT(1 == 2)`), verifying that `*** PANIC ***` reports file name, line number, and expression, then safely halts.
+
+**Key Learning:** How interrupt-driven ring buffers decouple peripheral latency from application code, how power-of-2 bit masking enables efficient lock-free single-producer single-consumer buffers, how Cortex-M NVIC and SysTick timers operate at the register level, and how formatted printing can be implemented completely free of libc.
 
 ---
 

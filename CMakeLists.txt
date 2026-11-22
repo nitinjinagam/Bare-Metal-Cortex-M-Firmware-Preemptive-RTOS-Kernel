@@ -33,10 +33,23 @@ add_link_options(
 
 set(SOURCES
     boot/startup.c
+    drivers/systick.c
+    drivers/uart.c
+    lib/ringbuf.c
+    lib/kprintf.c
+    lib/assert.c
     main.c
 )
 
 add_executable(kernel.elf ${SOURCES})
+
+set(DIRS
+drivers
+lib
+boot
+)
+
+target_include_directories(kernel.elf PRIVATE ${DIRS})
 
 # Target to generate binary and print size
 add_custom_command(TARGET kernel.elf POST_BUILD
