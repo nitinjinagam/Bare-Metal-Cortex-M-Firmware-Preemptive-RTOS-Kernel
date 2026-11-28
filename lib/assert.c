@@ -1,9 +1,7 @@
 #include "assert.h"
 #include "kprintf.h"
 
-__attribute__((noreturn))
-void panic(const char *msg, const char *file, int line)
-{
+__attribute__((noreturn)) void panic(const char *msg, const char *file, int line) {
     /*
      * Use kprintf (polled TX). Interrupts may be in an unknown state.
      * We do NOT disable interrupts here — a future HardFault handler may
@@ -16,5 +14,6 @@ void panic(const char *msg, const char *file, int line)
     kprintf("Halting.\r\n");
 
     /* Spin forever. No return. */
-    for (;;) { /* deliberate infinite loop */ }
+    for (;;) { /* deliberate infinite loop */
+    }
 }

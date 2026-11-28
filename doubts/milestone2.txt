@@ -39,3 +39,8 @@ Bits [23:16] (Next 8 bits): Sets the priority of PendSV
 8. What is a naked attribute?
 __attribute__((naked)) tells GCC: "Do not generate any automatic C prologue/epilogue—I am writing 100% raw assembly inside this function myself."
 
+9. Sched_fifo vs Sched_rr
+In pre-emptive rtos, in sched_fifo algo, which is a pre-emptive run to completion scheduling algo right it doesnt require systick inference for task switch but sched_rr which is pre-emptive scheduling algo and requires systick interference for task switching. We are using sched_rr 
+
+10. Affect of prints(near the context switch) on the execution 
+The current discrepensies in the prints are because kprintf takes more ticks to complete and meanwhile there will be mutiple hardware interruptsd from systick which triggers the context switch which can also be inbetween the execution of a kprintf statemtn. These will be addressed when implementing the mutex locks further in time.

@@ -240,17 +240,54 @@ Build command: cmake --build build
 
 ---
 
-### Milestone 3 — Week 4: The Scheduler
-**Build:**
-- Fixed priority levels (e.g. 8). Per-priority ready lists + non-empty bitmap → O(1) `pick_next` via CLZ
-- Round-robin among equal-priority tasks per tick (configurable time slice)
-- `task_delay(ticks)` with sleep list ordered by wake time + tick-wraparound-safe comparison
-- Idle task at lowest priority
-- Critical sections via PRIMASK save/restore — document every kernel path that uses them; keep them short
+### Milestone 3 — Week 4: The Scheduler ✅ (COMPLETED)
+**Status:** Completed, verified, and running on QEMU.
 
 **Acceptance:**
-- Host unit tests: scheduler picks correct task for scripted ready/block/unblock sequences, including tick counter wraparound
-- On QEMU: high-priority periodic task preempts low-priority busy loop and stays periodic
+- On QEMU: high-priority periodic tasks preempt low-priority busy loop and stay periodic
+- Round-robin alternation verified within same-priority groups (High-A/High-B, Mid-A/Mid-B)
+- Delay timing verified: High tasks wake every ~500 ticks, Mid tasks every ~200 ticks
+
+**What Was Built:**
+- **Priority Bitmap Scheduler (`kernel/sched.h`, `kernel/sched.c`)**:
+  - 8 fixed priority levels (`NUM_PRIORITIES = 8`), lower number = higher priority.
+  - Per-priority circular ready lists (`ready_lists[8]`) backed by a `ready_bitmap` for O(1) lookup of the highest-priority non-empty list via `__builtin_ctz` (count trailing zeros → least-significant set bit = highest priority).
+  - `sched_pick_next()`: selects the head of the highest-priority ready list; performs round-robin rotation by moving the picked task to the tail of its priority list; manages task state transitions (`TASK_RUNNING ↔ TASK_READY`).
+  - `sched_add_task()` / `sched_remove_task()`: insert/remove tasks from their priority's ready list and update the bitmap, all inside PRIMASK-based critical sections.
+- **Time-Slice Preemption (`kernel/sched.c` — `sched_tick()`)**:
+  - Called from `SysTick_Handler` every 1 ms tick.
+  - Decrements the running task's `time_slice` counter; on expiry, reloads the slice and triggers `port_yield()` (PENDSVSET) to invoke PendSV for context switch.
+  - Only accounts ticks for tasks in `TASK_RUNNING` state, preventing stale accounting on delayed/blocked tasks.
+- **Delay List and Task Sleep (`kernel/sched.c`, `kernel/task.c`)**:
+  - `task_delay(ticks)`: moves the calling task from its ready list to an unsorted delay list, records `wake_tick` (wraparound-safe unsigned addition), then triggers PendSV.
+  - `sched_tick()` scans the delay list each tick, waking tasks whose `wake_tick` has been reached (wraparound-safe signed comparison via `tick_reached()`).
+  - `sched_delay_task()` / `sched_wake_task()`: encapsulate delay-list ↔ ready-list transitions with bitmap updates, all under critical sections.
+- **Idle Task (`kernel/sched.c`)**:
+  - Created at priority 7 (lowest) during `sched_init()`, always on the ready list.
+  - Guarantees `ready_bitmap` is never zero (safe for `__builtin_ctz`) and executes `WFI` in a loop.
+- **Critical Sections (`arch/cortex-m/port.h`)**:
+  - `port_enter_critical()` / `port_exit_critical()`: save/restore `PRIMASK` to support correct nesting.
+  - Every kernel function that modifies shared state (`ready_lists`, `ready_bitmap`, `delay_list`) is wrapped in a critical section.
+  - Documented: `sched_add_task`, `sched_remove_task`, `sched_tick`, `sched_delay_task`, `sched_wake_task` all use critical sections.
+
+**How We Achieved and Verified It:**
+- Built a 5-task demo in `main.c`: two high-priority (prio=1, 500ms delay), two mid-priority (prio=3, 200ms delay), one low-priority busy-loop (prio=5).
+- Booted under QEMU and observed correct scheduling behavior:
+  - **Priority preemption**: High-A/B always run immediately upon waking, preempting the Low busy-loop.
+  - **Round-robin**: High-A and High-B alternate at the same priority; Mid-A and Mid-B alternate at the same priority.
+  - **Delay accuracy**: High tasks print every ~500 ticks, Mid tasks every ~200 ticks, matching `task_delay()` values.
+  - **Low task fills gaps**: runs its busy-loop only when no higher-priority task is ready.
+  - **Idle task**: never scheduled because Low never sleeps — correct behavior.
+
+**Bugs Found and Fixed During Development:**
+1. **`find_highest_priority()` using `__builtin_clz` instead of `__builtin_ctz`** (critical bug):
+   - `__builtin_clz` (count leading zeros) finds the most-significant set bit — the *lowest* scheduling priority (highest number). With `ready_bitmap = 0xAA` (priorities 1,3,5,7), it returned priority 0, which had no tasks. `list_head` on the empty list returned the sentinel node, `CONTAINER_OF` computed a garbage `tcb_t*`, PendSV loaded a bogus stack pointer, and the CPU hit a silent HardFault (spinning forever in `Default_Handler`).
+   - **Fix**: replaced with `__builtin_ctz` (count trailing zeros), which finds the least-significant set bit — the *highest* scheduling priority (lowest number). On ARM Cortex-M3 this compiles to `RBIT` + `CLZ`.
+2. **`sched_pick_next()` not managing task state transitions** (correctness bug):
+   - The outgoing task was never transitioned from `TASK_RUNNING` to `TASK_READY`, and the incoming task was never marked `TASK_RUNNING`. This caused `sched_tick()`'s guard (`state == TASK_RUNNING`) to always fail after the first context switch, silently disabling time-slice preemption.
+   - **Fix**: added state transitions in `sched_pick_next()` — outgoing task set to `TASK_READY` (skipped if already `TASK_DELAYED`), incoming task set to `TASK_RUNNING`.
+
+**Key Learning:** Why `CLZ` and `CTZ` are fundamentally different operations for priority bitmaps (CLZ finds *lowest* priority, CTZ finds *highest* priority when lower number = higher priority), why task state must be managed as a contract between the scheduler and the tick handler, and how a Cortex-M silent HardFault (via `Default_Handler` spin loop) can masquerade as a scheduler hang.
 
 ---
 

@@ -10,4 +10,40 @@ void port_start_scheduler(tcb_t *first_task);
 /* Trigger a PendSV (yield request). */
 void port_yield(void);
 
+/*
+ * Critical sections — save/restore PRIMASK.
+ *
+ * Usage:
+ *   uint32_t key = port_enter_critical();
+ *   // ... short protected section ...
+ *   port_exit_critical(key);
+ *
+ * WHY save/restore instead of simply CPSIE I:
+ *   Critical sections may nest. If an outer section already disabled
+ *   interrupts, the inner section must NOT re-enable them on exit.
+ *   Saving PRIMASK handles this correctly.
+ */
+static inline uint32_t port_enter_critical(void)
+{
+    uint32_t primask;
+    __asm volatile (
+        "MRS %0, PRIMASK \n"
+        "CPSID I         \n"
+        : "=r"(primask)
+        :
+        : "memory"
+    );
+    return primask;
+}
+
+static inline void port_exit_critical(uint32_t primask)
+{
+    __asm volatile (
+        "MSR PRIMASK, %0 \n"
+        :
+        : "r"(primask)
+        : "memory"
+    );
+}
+
 #endif /* PORT_H */

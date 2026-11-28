@@ -6,8 +6,30 @@
 
 #define MAX_TASKS 8
 
-void   sched_init(void);
-void   sched_add_task(tcb_t *tcb);
-tcb_t *sched_pick_next(void);   /* called by PendSV — returns next TCB */
+/* Initialise all scheduler data structures. Call once before creating tasks. */
+void sched_init(void);
+
+/* Add a task to the appropriate ready list based on its priority. */
+void sched_add_task(tcb_t *tcb);
+
+/* Remove a task from the ready list (e.g., when blocking or delaying). */
+void sched_remove_task(tcb_t *tcb);
+
+/* Called by PendSV — returns the next task to run using SCHED_RR scheduling algo. O(1). */
+tcb_t *sched_pick_next(void);
+
+/* Called from SysTick_Handler every tick.
+ * - Decrements the current task's time slice; triggers PendSV if expired
+ * - Walks the delay list and wakes tasks whose wake_tick has been reached */ 
+void sched_tick(void);
+
+/* Move a task from the ready list to the delay list and sets target_tick or wake_tick */
+void sched_delay_task(tcb_t *tcb, uint32_t ticks);
+
+/* Move a task from the delay list back to its ready list. */
+void sched_wake_task(tcb_t *tcb);
+
+/* Returns a pointer to the idle task TCB (created internally by sched_init). */
+tcb_t *sched_get_idle_task(void);
 
 #endif /* SCHED_H */

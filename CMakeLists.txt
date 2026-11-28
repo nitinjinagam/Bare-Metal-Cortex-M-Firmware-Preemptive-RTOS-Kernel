@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(qemu_rtos C ASM)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -48,11 +49,11 @@ set(SOURCES
 add_executable(kernel.elf ${SOURCES})
 
 set(DIRS
-arch/cortex-m
-drivers
-lib
-boot
-kernel
+    arch/cortex-m
+    drivers
+    lib
+    boot
+    kernel
 )
 
 target_include_directories(kernel.elf PRIVATE ${DIRS})

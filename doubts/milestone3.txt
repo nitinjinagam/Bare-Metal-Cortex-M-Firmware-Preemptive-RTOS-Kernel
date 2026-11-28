@@ -1,0 +1,29 @@
+1. what is Tick-Wraparound-Safe Comparision?
+A delay in an RTOS is a command that tells a task to pause and sleep for a set amount of time so other tasks can use the CPU.
+Flow:
+Task calls delay -> Task goes to sleep -> CPU switches to another task -> SysTick wakes it up
+This delay is measured in ticks and is a part of tcb. And for systick to know when to send the wakeup call we store a target_tick 
+which is current_tick + delay and for this value to not overflow we use Tick-Wraparound-Safe Comparision.
+
+2. what is intrusive linked list?
+The linked list where the list nodes are embedded inside the TCB struct itself which saves the need for dynamic memory allocation.
+
+3. What is a sentinal node?
+A sentinel node is a permanent dummy node placed at the start and/or end of a linked list to mark its boundaries.
+
+4. What is primask?
+PRIMASK is a 1-bit master "Do Not Disturb" switch inside ARM Cortex-M microcontrollers that temporarily turns off almost all interrupts. PRIMASK=0 means normal operation, all interrupts can fire and pause your code. PRIMASK=1 means it blocks all regular interrupts (including SysTick and PendSV). Only ultra-critical hardware faults (NMI and HardFault) can get through.
+
+Hence PRIMASK is used to mark any code as critical sections so they wont get interrupted.
+
+5. Why do we need idle stack and idle task pointer? Cant we just keep the ready queue empty and do nothing?
+If we keep the ready queue empty or if all the tasks are in bloacked state (in delay), then the cpu would be idle. But the cpu needs to point to a task at all times. Otherwise, the current task pointer would be NULL and this could lead to null pointer exceptions (HARDFAULTS). To avoid this we use idle task pointer which does nothing.
+
+Complete flow:
+
+We first create tasks, add them to the ready queues based on their priority and also update the ready_bit. We also create an idle task with the lowest priority and add it to the ready queue as well. Then we call the port_start_scheduler func which sets the priority of systick and pendsv and calls svchandler and also starts the first task. svchandler makes control bit as 2. Now when the when the first task is done, we call task_delay func which moves the task from ready queue to delay queue for specified ticks and then call port_yeild which yeilds the cpu and calls pendsv and its handler calls sched_pick_next which picks the next highest priority task to execute and this cycles keeps on going. Or when a systick interrupt occurs, which calls the systick handler, which calls sched_tick func which first wakes up any tasks from the delay queue if the target_tick is reached or exceeded, then it reduces the time slice of the current task. If the time slice of current becomes 0 then we call port_yeild and rest is as mentioned before. And if the time slice doesnt become 0, from the initial check to wake tasks if there exists any task that woke up and has a higher priority (smaller number) than current task we preempt it forcefully else the same task continues.
+
+task_delay acts as a frequency setter, eg: the task A will come every 10th tick so after the task A is done, we add a delay of 10ticks.
+
+
+

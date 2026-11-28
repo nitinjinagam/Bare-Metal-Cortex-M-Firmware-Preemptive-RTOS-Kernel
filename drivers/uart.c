@@ -5,51 +5,51 @@
 /* ------------------------------------------------------------------ */
 /*  Register map                                                        */
 /* ------------------------------------------------------------------ */
-#define UART0_BASE   0x4000C000UL
+#define UART0_BASE 0x4000C000UL
 
-#define UART0_DR     (*(volatile uint32_t *)(UART0_BASE + 0x000))
-#define UART0_FR     (*(volatile uint32_t *)(UART0_BASE + 0x018))
-#define UART0_IBRD   (*(volatile uint32_t *)(UART0_BASE + 0x024))
-#define UART0_FBRD   (*(volatile uint32_t *)(UART0_BASE + 0x028))
-#define UART0_LCRH   (*(volatile uint32_t *)(UART0_BASE + 0x02C))
-#define UART0_CTL    (*(volatile uint32_t *)(UART0_BASE + 0x030))
+#define UART0_DR (*(volatile uint32_t *)(UART0_BASE + 0x000))
+#define UART0_FR (*(volatile uint32_t *)(UART0_BASE + 0x018))
+#define UART0_IBRD (*(volatile uint32_t *)(UART0_BASE + 0x024))
+#define UART0_FBRD (*(volatile uint32_t *)(UART0_BASE + 0x028))
+#define UART0_LCRH (*(volatile uint32_t *)(UART0_BASE + 0x02C))
+#define UART0_CTL (*(volatile uint32_t *)(UART0_BASE + 0x030))
 
 /* ------------------------------------------------------------------ */
 /*  Additional registers for interrupt-driven operation                 */
 /* ------------------------------------------------------------------ */
-#define UART0_IFLS   (*(volatile uint32_t *)(UART0_BASE + 0x038))
-#define UART0_IMSC   (*(volatile uint32_t *)(UART0_BASE + 0x03C))
-#define UART0_MIS    (*(volatile uint32_t *)(UART0_BASE + 0x044))
-#define UART0_ICR    (*(volatile uint32_t *)(UART0_BASE + 0x048))
+#define UART0_IFLS (*(volatile uint32_t *)(UART0_BASE + 0x038))
+#define UART0_IMSC (*(volatile uint32_t *)(UART0_BASE + 0x03C))
+#define UART0_MIS (*(volatile uint32_t *)(UART0_BASE + 0x044))
+#define UART0_ICR (*(volatile uint32_t *)(UART0_BASE + 0x048))
 
 /* Flag register bits */
-#define UARTFR_TXFF  (1u << 5)   /* TX FIFO full  */
-#define UARTFR_RXFE  (1u << 4)   /* RX FIFO empty */
+#define UARTFR_TXFF (1u << 5) /* TX FIFO full  */
+#define UARTFR_RXFE (1u << 4) /* RX FIFO empty */
 
 /* LCRH bits */
-#define UARTLCRH_WLEN_8  (0x3u << 5)  /* 8-bit word length */
-#define UARTLCRH_FEN     (1u   << 4)  /* enable FIFOs      */
+#define UARTLCRH_WLEN_8 (0x3u << 5) /* 8-bit word length */
+#define UARTLCRH_FEN (1u << 4)      /* enable FIFOs      */
 
 /* CTL bits */
-#define UARTCTL_UARTEN   (1u << 0)
-#define UARTCTL_TXE      (1u << 8)
-#define UARTCTL_RXE      (1u << 9)
+#define UARTCTL_UARTEN (1u << 0)
+#define UARTCTL_TXE (1u << 8)
+#define UARTCTL_RXE (1u << 9)
 
-#define UART_IMSC_RXIM  (1u << 4)   /* RX interrupt mask */
-#define UART_IMSC_TXIM  (1u << 5)   /* TX interrupt mask */
-#define UART_MIS_RXMIS  (1u << 4)
-#define UART_MIS_TXMIS  (1u << 5)
+#define UART_IMSC_RXIM (1u << 4) /* RX interrupt mask */
+#define UART_IMSC_TXIM (1u << 5) /* TX interrupt mask */
+#define UART_MIS_RXMIS (1u << 4)
+#define UART_MIS_TXMIS (1u << 5)
 
 /* NVIC registers (Cortex-M3 standard) */
-#define NVIC_ISER0   (*(volatile uint32_t *)0xE000E100UL)   /* enable set 0 */
-#define UART0_IRQn   5u    /* UART0 is IRQ 5 → bit 5 of ISER0 */
+#define NVIC_ISER0 (*(volatile uint32_t *)0xE000E100UL) /* enable set 0 */
+#define UART0_IRQn 5u                                   /* UART0 is IRQ 5 → bit 5 of ISER0 */
 
 /* ------------------------------------------------------------------ */
 /*  Ring buffers: 64 bytes TX, 64 bytes RX                             */
 /* ------------------------------------------------------------------ */
 #if 1
-static uint8_t   tx_storage[64];
-static uint8_t   rx_storage[64];
+static uint8_t tx_storage[64];
+static uint8_t rx_storage[64];
 #endif
 static ringbuf_t tx_rb;
 static ringbuf_t rx_rb;
@@ -76,8 +76,7 @@ void uart0_init(void)
 
 #if 1
 // Interrupt-driven
-void uart0_init(void)
-{
+void uart0_init(void) {
     UART0_CTL = 0;
 
     UART0_IBRD = 6;
@@ -90,7 +89,7 @@ void uart0_init(void)
 
     /* Trigger TX interrupt when TX FIFO ≤ 1/8 full (nearly empty),
        trigger RX interrupt when RX FIFO ≥ 1/8 full (even one byte). */
-    UART0_IFLS = 0x00;   /* TX trigger: 1/8 full; RX trigger: 1/8 full */
+    UART0_IFLS = 0x00; /* TX trigger: 1/8 full; RX trigger: 1/8 full */
 
     /* Enable RX interrupt only for now.
        TX interrupt will be enabled when we put something in the TX buffer. */
@@ -103,34 +102,31 @@ void uart0_init(void)
 }
 #endif
 
-
-void uart0_putc_polled(char c)
-{
+void uart0_putc_polled(char c) {
     /* Spin until TX FIFO has space */
-    while (UART0_FR & UARTFR_TXFF) { /* busy-wait */ }
+    while (UART0_FR & UARTFR_TXFF) { /* busy-wait */
+    }
     UART0_DR = (uint32_t)c;
 }
 
-void uart0_puts_polled(const char *s)
-{
+void uart0_puts_polled(const char *s) {
     while (*s) {
         uart0_putc_polled(*s++);
     }
 }
 
-int uart0_putc(char c)
-{
+int uart0_putc(char c) {
     /*
      * Enqueue byte into TX ring buffer.
      * Disable UART TX interrupt around the rb_put to avoid
      * a race where the ISR drains the buffer between our
      * "not full" check and the actual put.
      */
-    UART0_IMSC &= ~UART_IMSC_TXIM;      /* mask TX interrupt */
+    UART0_IMSC &= ~UART_IMSC_TXIM; /* mask TX interrupt */
     int rc = rb_put(&tx_rb, (uint8_t)c);
 
-    if(rc != 0) {// buffer full
-        UART0_IMSC |= UART_IMSC_TXIM;       /* unmask TX interrupt — this will fire */
+    if (rc != 0) {                    // buffer full
+        UART0_IMSC |= UART_IMSC_TXIM; /* unmask TX interrupt — this will fire */
         return rc;
     }
 
@@ -140,12 +136,11 @@ int uart0_putc(char c)
             UART0_DR = (uint32_t)byte;
         }
     }
-    UART0_IMSC |= UART_IMSC_TXIM;       /* Unmask TX interrupt for remaining bytes */
+    UART0_IMSC |= UART_IMSC_TXIM; /* Unmask TX interrupt for remaining bytes */
     return 0;
 }
 
-int uart0_getc(char *c)
-{
+int uart0_getc(char *c) {
     /*
      * Dequeue byte from RX ring buffer.
      * Disable UART RX interrupt around rb_get to avoid race.
@@ -156,16 +151,15 @@ int uart0_getc(char *c)
     return rc;
 }
 
-void UART0_IRQHandler(void)
-{
+void UART0_IRQHandler(void) {
     uint32_t mis = UART0_MIS;
 
     /* ---- RX: drain hardware FIFO into rx_rb ---- */
     if (mis & UART_MIS_RXMIS) {
-        UART0_ICR = UART_MIS_RXMIS;          /* clear interrupt */
+        UART0_ICR = UART_MIS_RXMIS; /* clear interrupt */
         while (!(UART0_FR & UARTFR_RXFE)) {
             uint8_t byte = (uint8_t)(UART0_DR & 0xFFu);
-            rb_put(&rx_rb, byte);             /* drop if full — OK for now */
+            rb_put(&rx_rb, byte); /* drop if full — OK for now */
         }
     }
 
