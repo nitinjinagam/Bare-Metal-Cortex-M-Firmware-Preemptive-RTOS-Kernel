@@ -34,15 +34,18 @@ add_link_options(
 
 set(SOURCES
     arch/cortex-m/context_switch.S
+    arch/cortex-m/port.c
     boot/startup.c
     drivers/systick.c
     drivers/uart.c
     lib/ringbuf.c
     lib/kprintf.c
     lib/assert.c
-    arch/cortex-m/port.c
     kernel/sched.c
     kernel/task.c
+    kernel/queue.c
+    kernel/mutex.c
+    kernel/sem.c
     main.c
 )
 

@@ -38,17 +38,17 @@ void task_create(tcb_t *tcb, void (*entry)(void *arg), void *arg, uint32_t *stac
     uint32_t *top = stack + stack_words;
 
     /* Cortex-M ABI requires 8-byte stack alignment */
-    top = (uint32_t *)((uintptr_t)top & ~0x7u);
+    top = (uint32_t *)((uintptr_t)top & ~(uintptr_t)0x7u);
 
     /* Auto-stacked frame (high → low address) */
-    *(--top) = 0x01000000u;               /* xPSR: Thumb bit set            */
-    *(--top) = (uint32_t)entry;           /* PC                             */
-    *(--top) = (uint32_t)task_exit_error; /* LR                             */
-    *(--top) = 0x00000000u;               /* R12                            */
-    *(--top) = 0x00000000u;               /* R3                             */
-    *(--top) = 0x00000000u;               /* R2                             */
-    *(--top) = 0x00000000u;               /* R1                             */
-    *(--top) = (uint32_t)arg;             /* R0: task argument              */
+    *(--top) = 0x01000000u;                            /* xPSR: Thumb bit set            */
+    *(--top) = (uint32_t)(uintptr_t)entry;             /* PC                             */
+    *(--top) = (uint32_t)(uintptr_t)task_exit_error;   /* LR                             */
+    *(--top) = 0x00000000u;                            /* R12                            */
+    *(--top) = 0x00000000u;                            /* R3                             */
+    *(--top) = 0x00000000u;                            /* R2                             */
+    *(--top) = 0x00000000u;                            /* R1                             */
+    *(--top) = (uint32_t)(uintptr_t)arg;               /* R0: task argument              */
 
     /* Software-saved frame: R11–R4 */
     *(--top) = 0x00000000u; /* R11 */
@@ -72,9 +72,16 @@ void task_create(tcb_t *tcb, void (*entry)(void *arg), void *arg, uint32_t *stac
     tcb->stack_base = stack;
     tcb->stack_size = stack_size;
 
-    /* Initialise the list node to point to itself (safe state) */
+    /* Initialise list nodes to safe self-linked state */
     list_init(&tcb->ready_node);
+    list_init(&tcb->wait_node);
+    list_init(&tcb->held_mutexes);
 
-    kprintf("[TASK] Created '%s' (prio=%u, slice=%u, stack=0x%x)\r\n", name, priority, tcb->time_slice,
-            (uint32_t)stack);
+    tcb->wait_list       = NULL;
+    tcb->waiting_mutex   = NULL;
+    tcb->wait_data       = NULL;
+    tcb->wait_status     = 0;
+    tcb->wait_timeout_cb = NULL;
+
+    kprintf("[TASK] Created '%s' (prio=%u, slice=%u, stack=0x%x)\r\n", name, priority, tcb->time_slice, (uint32_t)(uintptr_t)stack);
 }

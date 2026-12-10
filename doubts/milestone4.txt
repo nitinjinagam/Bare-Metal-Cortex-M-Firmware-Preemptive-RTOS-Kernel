@@ -1,0 +1,110 @@
+1. What is the requirement of wait list?
+Before the introduction of mutex and semaphores, we had ready list and delay list, when ever the task was completed, it used to go to delay list and once the current ticks exceed the target tick, we used to place the task back in the proirity separated ready list. 
+
+Delay List: Tracks tasks waiting for a fixed time
+Wait List: Tracks tasks waiting for a specific trigger event (mutex or semaphore wake calls)
+
+When a task is delay list, we know exactly when to take it out or wake it up based on target tick. But now lets say there is a critical section which is occupied by a task 'A' and there is another task 'B' who needs to access the same critical section code or resource, and we dont even know when task 'A' will free the critical section code or resource so we cant place it in delay task as target tick is unknown.
+
+Putting the task in both lists creates a "whichever happens first" kind of a situation. This is done specifically to prevent the task from waiting forever (starvation/deadlock) by enforcing a timeout.
+
+2. What are stolen wakeups? What is direct handoff?
+Stolen wakeups happen when a newly arrived task grabs a resource before the sleeping task that was just woken up to claim it. Basically the newly arrived task cuts the line and takes the reources.
+Direct handoff is the fix where the releaser passes ownership directly to that waiting task instead of marking the crticial section as free.
+
+3. Problem with direct handoff:
+Lets take a scenario:
+Task B unlocks the mutex and sees Task A waiting in the Wait List. According to direct handoff, instead of setting mutex = unlocked, the OS immediately sets mutex_owner = Task A inside the unlock function itself. But even if high-priority Task C interrupts right after, the mutex is already locked by Task A, so Task C cannot steal it. This is the problem here, direct handoff trades strict "brand-new task priority" for fairness among tasks already waiting in line.
+
+But preemption still works, If Task C doesn't need that specific mutex, it immediately preempts Task A and runs right away. But RTOS still has a way to ensure task C gets executes as quickly as possible. This where priority inheritance come in the picture.
+
+4. What is priority inversion?
+Priority inversion is a situation where a high-priority task gets stuck waiting because a low-priority task holds a mutex it needs, while a medium-priority task keeps interrupting the low-priority task. Effectively, the medium-priority task runs ahead of the high-priority task, inverting their intended order.
+
+5. What is priority inheritance?
+This is the fix for the problematic situation i.e. priority inversion. When a high-priority task waits on a mutex held by a low-priority task, the OS temporarily boosts the low-priority task's priority up to match the high-priority task. This prevents medium-priority tasks from interrupting it, allowing the low-priority task to finish quickly, unlock the mutex, and drop back to its normal priority.
+
+Taking the same thing to a higher level we get transitive priority inheritance.
+
+6. What is transitive proirity inheritance?
+When tasks wait in a chain across multiple mutexes (for example: High waits on Medium, and Medium waits on Low). The OS passes the highest priority all the way down the chain (High → Medium → Low) so the task at the very bottom runs immediately to clear the entire traffic jam 
+
+So in the given example: High waits on Medium, and Medium waits on Low, even the low prio task gets to become high prio. Not medium prio because if Low only became Medium priority, another unrelated Medium-priority task could still interrupt Low, leaving High stuck waiting.
+
+7. what are the atomic function in a mutex and in a semaphore?
+mutex_take(): 
+if owner == NULL. If it is free, it immediately sets owner = current_task
+If owner != NULL, it boosts the owner's priority (priority inheritance), adds current_task to the mutex's Wait List (and Delay List if a timeout is set), and triggers a context switch
+
+Why a context switch?
+Lets understand the flow:
+Task A is running and locks the mutex  -->  Task B (with a higher prio than 'A') wakes up scheduler immediately preempts Task A. Now Task B is on the CPU, and Task A is paused in the Ready List -->  Task B calls mutex_take() but the mutex is locked by Task A  -->  Hence, in order for the task 'B' to continue execution, task 'A' must complete using the critical section so context switch happens.
+
+mutex_give():
+OS calls mutex_recalc_chain(), which restores current_task to the highest-priority waiter across any other mutexes it still holds (held_mutexes) (this is exactly what transitive proirity inheritance is btw), else OS restores current_task's original priority. It then checks the Wait List: if empty, it sets owner = NULL; if a task is waiting, it removes the highest-priority task from the Wait List, sets owner = next_task (direct handoff), and moves next_task to the Ready List.
+
+What are held_mutexes?
+A task can hold multiple mutexes (critical sections) at the same time—this happens through nesting
+
+Eg:
+void func(void) {
+    mutex_take(&mutex_1);       // Task A now holds Mutex 1
+    
+    // ... doing work with Resource 1 ...
+    
+    mutex_take(&mutex_2);       // Task A now holds BOTH Mutex 1 and Mutex 2!
+    
+    // ... doing work with Resource 1 AND Resource 2 together ...
+    
+    mutex_give(&mutex_2);       // Releases Mutex 2, STILL holds Mutex 1
+    
+    // ... finishes work with Resource 1 ...
+    
+    mutex_give(&mutex_1);       // Releases Mutex 1, now holds 0 mutexes
+}
+
+
+sem_take():
+OS checks if count > 0
+If so, it immediately runs count-- and lets the task continue
+else
+it places current_task into the semaphore's Wait List and triggers context switch
+
+sem_give():
+OS checks if any task is in the Wait List. If a task is waiting, it wakes up the highest-priority task and moves it to the Ready List (leaving count at 0 via direct handoff). If no one is waiting, it simply runs count++
+
+Complete flow:
+Dry run with our exact tasks from main.c:
+
+Step 1 — Boot and launching Coord:
+Reset_Handler() copies .data, zeroes .bss, and calls main(). main() initializes UART, SysTick, and sched_init() (which creates the Idle task at prio 7). Then it initializes all the semaphores and g_msg_queue, creates all 10 tasks (Coord=0, High=1, ChainA=1, SpoilerS=2, Prod=2, Cons=2, Med=3, ChainB=3, Low=5, ChainC=5), and adds them all to ready_lists using sched_add_task(). Finally, main() calls port_start_scheduler(&tcb_coord), which sets SysTick/PendSV priorities, sets g_current_task = &tcb_coord, and triggers SVC #0. SVC_Handler() sets PSP to Coord's stack, switches CONTROL to 2, and jumps directly into task_coordinator().
+
+Step 2 — Coord starts Phase 1 and the other tasks park on their start semaphores:
+Coord (prio 0) calls run_pi_phase("PHASE 1...", 0). Inside it, mutex_init_ex(&g_demo_mutex, 0) sets up the mutex with priority inheritance OFF. Coord calls sem_give() on g_start_l, g_start_m, and g_start_h (raising each count to 1), and then calls sem_take(&g_done_all, RTOS_WAIT_FOREVER). Since g_done_all.count is 0, sem_take() calls sched_block_current() to remove Coord from ready_lists[0] and put it in g_done_all.wait_list, then calls port_yield(). PendSV_Handler runs sched_pick_next(), and now all the other tasks in ready_lists get their turn in priority order:
+- High (1) runs pi_worker_h(), takes g_start_h, and calls task_delay(10) -> sched_delay_task() moves High to delay_list.
+- ChainA (1) runs chain_worker_a(), calls sem_take(&g_start_chain_a) -> blocks on its wait_list.
+- SpoilerS (2), Prod (2), and Cons (2) each run once, hit sem_take() on their 0-count start semaphores, and block.
+- Med (3) runs pi_worker_m(), takes g_start_m, and calls task_delay(15) -> moves Med to delay_list.
+- ChainB (3) runs once and blocks on g_start_chain_b.
+- Low (5) runs pi_worker_l(), takes g_start_l, prints "locking mutex", calls mutex_lock(&g_demo_mutex) (owner was NULL, so owner becomes &tcb_l and g_demo_mutex is added to tcb_l.held_mutexes), and enters busy_spin_ticks(50).
+
+Step 3 — Phase 1: Priority Inversion happens (inherit_prio = 0):
+While Low spins in busy_spin_ticks(50), SysTick_Handler() fires every 1 ms and calls sched_tick(). After 10 ticks, sched_tick() sees High's wake_tick reached, moves High from delay_list back to ready_lists[1], sees High (1) < Low (5), and calls port_yield(). PendSV switches to High. High prints "requesting mutex..." and calls mutex_lock(&g_demo_mutex). Since Low owns it, High blocks via sched_block_current(&g_demo_mutex.wait_list, ...), and mutex_boost_chain() sees inherit_prio == 0 so it breaks immediately — Low stays at prio 5. PendSV switches back to Low.
+
+5 ticks later, sched_tick() wakes Med (prio 3) from delay_list. Since Med (3) < Low (5), Med preempts Low and runs busy_spin_ticks(400) for 400 ms while High (prio 1) stays stuck waiting. When Med finishes, it calls sem_give(&g_done_all) (which briefly wakes Coord to loop to its 2nd sem_take and block again), and Med loops back and blocks on g_start_m. Now Low finally resumes, finishes its last ~2 ms, and calls mutex_unlock(&g_demo_mutex). mutex_unlock() removes the mutex from Low.held_mutexes, pops High from wait_list, sets owner = &tcb_h (direct handoff), and calls sched_unblock_task(&tcb_h). Because High (1) < Low (5), PendSV immediately preempts Low before Low even prints "unlocked". High prints "GOT mutex! (waited 409 ms)", unlocks, calls sem_give(&g_done_all), and blocks on g_start_h. Then Low finishes printing "unlocked" and gives the 3rd done token to wake Coord.
+
+Step 4 — Phase 2: Priority Inheritance fixes it (inherit_prio = 1):
+Coord calls run_pi_phase("PHASE 2...", 1), enabling PI with mutex_init_ex(&g_demo_mutex, 1), calls sem_give() on g_start_l, g_start_m, g_start_h (which now calls sched_unblock_task() on each because they are already in the wait lists), and blocks on g_done_all. High delays 10 ticks, Med delays 15 ticks, and Low locks g_demo_mutex and starts busy_spin_ticks(50).
+
+When High wakes at +10 ms and calls mutex_lock(&g_demo_mutex), High blocks, and this time mutex_boost_chain() calls sched_set_priority(&tcb_l, 1), moving Low from ready_lists[5] to ready_lists[1]. At +15 ms, sched_tick() wakes Med (prio 3), checks Med (3) < Low (1) -> FALSE, so Med stays in ready_lists[3] and cannot preempt Low. At +50 ms, Low prints "[L prio=1] unlocking mutex" and calls mutex_unlock(). That removes g_demo_mutex from Low.held_mutexes, calls mutex_recalc_chain(&tcb_l) -> sched_set_priority(&tcb_l, 5) to drop Low back to prio 5, hands g_demo_mutex directly to High, and calls sched_unblock_task(&tcb_h). PendSV switches straight to High (prio 1), which prints "GOT mutex! (waited 43 ms)" and unlocks. Next Med (prio 3) runs its 400 ms spin, and finally Low (prio 5) prints "unlocked (restored prio=5)" and wakes Coord.
+
+Step 5 — Phase 3: Transitive Priority Inheritance (A -> B -> C + SpoilerS):
+Coord calls run_transitive_pi_phase(), initializes g_chain_m1 and g_chain_m2, wakes ChainC (5), ChainB (3), SpoilerS (2), ChainA (1), and blocks on g_chain_done. ChainA delays 20 ticks, SpoilerS delays 25 ticks, ChainB delays 10 ticks, and ChainC locks M1 and starts busy_spin_ticks(60).
+
+At +10 ms, ChainB wakes, locks M2, and calls mutex_lock(&g_chain_m1) -> blocks on M1 (B.waiting_mutex = &g_chain_m1), and mutex_boost_chain() boosts ChainC from 5 to 3. At +20 ms, ChainA wakes and calls mutex_lock(&g_chain_m2) -> blocks on M2 (A.waiting_mutex = &g_chain_m2). Now mutex_boost_chain() walks 2 hops: first it boosts M2's owner ChainB (3 -> 1) via sched_set_priority() (which also re-sorts ChainB inside M1.wait_list), then follows B.waiting_mutex to M1 and boosts M1's owner ChainC (3 -> 1). When SpoilerS (prio 2) wakes at +25 ms, it cannot preempt ChainC because ChainC is now prio 1. At +60 ms, ChainC unlocks M1 (drops 1 -> 5, hands M1 to ChainB at prio 1), ChainB unlocks M1 and M2 (drops 1 -> 3, hands M2 to ChainA), and ChainA gets M2 before SpoilerS even runs. Then SpoilerS (2), ChainB (3), and ChainC (5) finish in order and wake Coord.
+
+Step 6 — Phase 4 (Timeout & Negative checks) and Phase 5 (Message Queue):
+In Phase 4, Coord calls sem_take(&tmp_sem, 25). sched_block_current() puts Coord's wait_node into tmp_sem.wait_list AND its ready_node into delay_list (wake_tick = now + 25). After 25 SysTick interrupts, sched_tick() sees Coord's wake_tick reached, sees state == TASK_BLOCKED, removes Coord from both delay_list and tmp_sem.wait_list, keeps wait_status = RTOS_ERR_TIMEOUT (-1), and puts Coord back on ready_lists[0]. Then Coord calls mutex_unlock(&g_demo_mutex) (nobody owns it), which returns RTOS_ERR_NOT_OWNER (-4).
+
+In Phase 5, Coord gives g_start_queue twice (waking Prod and Cons, both prio 2) and blocks on g_queue_done. Prod sends 200 messages using queue_send() -> queue_try_send_locked() (copying bytes into g_q_storage), and Cons reads them using queue_recv() -> queue_try_recv_locked(). Whenever the 8-slot queue fills up, Prod saves &msg in tcb_prod.wait_data and blocks on send_wait_list until Cons calls queue_recv(), which frees a slot, copies Prod->wait_data into it, and calls sched_unblock_task(&tcb_prod). Whenever the queue is empty and Cons blocks on recv_wait_list with &msg in wait_data, Prod's next queue_send() copies directly into Cons->wait_data (direct handoff). After all 200 messages pass with lost=0, dup=0, bad_csum=0, both wake Coord, Coord prints "=== MILESTONE 4 ALL DEMOS COMPLETE ===", and all tasks sleep on task_delay() while Idle runs port_wfi().
+

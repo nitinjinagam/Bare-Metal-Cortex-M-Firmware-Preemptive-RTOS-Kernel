@@ -1,5 +1,7 @@
 # Build artifacts
 build/
+build_host/
+tests/host/
 bin/
 *.elf
 *.bin

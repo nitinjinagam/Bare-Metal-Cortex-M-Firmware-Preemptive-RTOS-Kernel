@@ -1,5 +1,5 @@
 1. what is LM3S6965?
-The LM3S6965 is a 32-bit ARM Cortex-M3 microcontroller. Key Specifications: 32-bit ARM Cortex-M3 running at up to 50 MHz,
+The LM3S6965 is a single core 32-bit ARM Cortex-M3 microcontroller. Key Specifications: 32-bit ARM Cortex-M3 running at up to 50 MHz,
 256 KB of Flash memory and 64 KB of SRAMUp to 42 general-purpose I/O (GPIO) pins housed in a 100-pin LQFP package,
 Integrated 10/100 Ethernet MAC and PHY, 3 UARTs, 2 I2C interfaces, and 1 SSI/SPI controller.
 

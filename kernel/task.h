@@ -18,6 +18,9 @@ typedef enum {
     TASK_SUSPENDED = 4,
 } task_state_t;
 
+/* Forward declaration — mutex_t is defined in mutex.h */
+struct mutex;
+
 typedef struct task_tcb {
     uint32_t *sp; /* MUST be first — PendSV uses offset 0 */
     task_state_t state;
@@ -28,6 +31,13 @@ typedef struct task_tcb {
     uint32_t delay;            /* (legacy — can keep for compat)        */
     uint32_t wake_tick;        /* tick at which a delayed task wakes    */
     list_node_t ready_node;    /* node in a ready list or delay list    */
+    list_node_t wait_node;         /* node in a semaphore/mutex/queue wait_list  */
+    list_node_t *wait_list;         /* wait_list sentinel currently blocked on    */
+    struct mutex *waiting_mutex;     /* mutex blocked on (for transitive PI walk)  */
+    list_node_t held_mutexes;      /* sentinel list of mutexes owned by task     */
+    void *wait_data;         /* message buffer pointer for queue handoff   */
+    volatile int32_t wait_status;      /* rtos_err_t result set before unblocking    */
+    void (*wait_timeout_cb)(struct task_tcb *task); /* mutex timeout hook  */
     const char *name;
     uint32_t *stack_base;
     uint32_t stack_size;

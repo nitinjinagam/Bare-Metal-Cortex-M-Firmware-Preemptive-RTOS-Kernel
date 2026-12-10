@@ -3,6 +3,7 @@
 #include "port.h"
 #include "systick.h"
 #include "task.h"
+#include "rtos_err.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -25,10 +26,8 @@ static tcb_t idle_task;
 static void idle_task_fn(void *arg) {
     (void)arg;
     for (;;) {
-        /* The idle task does nothing. In a real system you might
-         * execute WFI (Wait For Interrupt) to save power.
-         * In QEMU this just spins. */
-        __asm volatile("wfi");
+        /* Wait For Interrupt to save power when idle. */
+        port_wfi();
     }
 }
 
@@ -103,6 +102,144 @@ void sched_remove_task(tcb_t *task) {
     port_exit_critical(key);
 }
 
+void sched_wait_list_insert(list_node_t *wait_list, tcb_t *task)
+{
+    list_node_t *curr = wait_list->next;
+    while (curr != wait_list) {
+        tcb_t *other = CONTAINER_OF(curr, tcb_t, wait_node);
+        /* Lower numerical priority = higher urgency.
+         * Using '<' ensures FIFO order among equal-priority waiters. */
+        if (task->priority < other->priority) {
+            break;
+        }
+        curr = curr->next;
+    }
+
+    /* Insert task->wait_node immediately before curr */
+    task->wait_node.next = curr;
+    task->wait_node.prev = curr->prev;
+    curr->prev->next     = &task->wait_node;
+    curr->prev           = &task->wait_node;
+}
+
+void sched_block_current(list_node_t *wait_list, uint32_t timeout_ticks)
+{
+    /*
+     * CRITICAL SECTION: atomically removes current task from ready_lists[],
+     * updates ready_bitmap, places it on wait_list, and optionally adds it
+     * to delay_list so SysTick cannot wake/miss it mid-transition.
+     */
+    uint32_t key = port_enter_critical();
+    tcb_t *curr = g_current_task;
+
+    /* Remove from ready list */
+    list_remove(&curr->ready_node);
+    if (list_is_empty(&ready_lists[curr->priority])) {
+        ready_bitmap &= ~(1u << curr->priority);
+    }
+
+    curr->state       = TASK_BLOCKED;
+    curr->wait_list   = wait_list;
+    curr->wait_status = RTOS_ERR_TIMEOUT; /* overwritten with RTOS_OK on normal wake */
+
+    /* Insert into primitive's priority-ordered wait list */
+    sched_wait_list_insert(wait_list, curr);
+
+    /* Register on delay_list if finite timeout requested */
+    if (timeout_ticks != RTOS_WAIT_FOREVER) {
+        curr->wake_tick = systick_get_ticks() + timeout_ticks;
+        list_append(&delay_list, &curr->ready_node);
+    }
+
+    port_exit_critical(key);
+}
+
+void sched_unblock_task(tcb_t *task)
+{
+    /*
+     * CRITICAL SECTION: removes task from delay_list and wait_list,
+     * places it back on ready_lists[], and checks preemption.
+     */
+    uint32_t key = port_enter_critical();
+
+    // Doubt: How do we know we are removing the node from delay list here??
+    // Ans: No, we are not  removing it from ready list here. We only call unblock on the nodes 
+    // which are in waitlist and delay list as the task exists in both lists simultaneously.
+    // Doubt: What does "no-op if self-linked from RTOS_WAIT_FOREVER" mean??
+    /* Remove from delay_list (no-op if self-linked from RTOS_WAIT_FOREVER) */
+    list_remove(&task->ready_node); 
+
+    /* Remove from primitive wait_list (no-op if caller already popped it) */
+    list_remove(&task->wait_node);
+    task->wait_list       = NULL;
+    task->wait_timeout_cb = NULL;
+
+    /* Place back on ready list */
+    task->state      = TASK_READY;
+    task->time_slice = task->time_slice_reload;
+    list_append(&ready_lists[task->priority], &task->ready_node);
+    ready_bitmap |= (1u << task->priority);
+
+    /* Preempt current task if the woken task has higher priority */
+    if (g_current_task != NULL && task->priority < g_current_task->priority) {
+        port_yield();
+    }
+
+    port_exit_critical(key);
+}
+
+void sched_set_priority(tcb_t *task, uint8_t new_prio)
+{
+    /*
+     * CRITICAL SECTION: protects ready_lists[], ready_bitmap, and
+     * wait_list ordering during priority inheritance boost/restore.
+     */
+    uint32_t key = port_enter_critical();
+
+    if (task->priority == new_prio) {
+        port_exit_critical(key);
+        return;
+    }
+
+    if (task->state == TASK_READY || task->state == TASK_RUNNING) {
+        /* Move between per-priority ready lists */
+        list_remove(&task->ready_node);
+        if (list_is_empty(&ready_lists[task->priority])) {
+            ready_bitmap &= ~(1u << task->priority);
+        }
+
+        task->priority = new_prio;
+
+        if (task->state == TASK_RUNNING) {
+            // Append at head if state is TASK_RUNNING to continue the execution after priority update
+            list_prepend(&ready_lists[new_prio], &task->ready_node); 
+        } else {
+            list_append(&ready_lists[new_prio], &task->ready_node);
+        }
+        ready_bitmap |= (1u << new_prio);
+    } else {
+        /* TASK_DELAYED or TASK_BLOCKED: ready_node is not in ready_lists */
+        task->priority = new_prio;
+
+        /* If blocked on a priority-ordered wait_list, reposition it by removing and adding again */
+        if (task->state == TASK_BLOCKED && task->wait_list != NULL) {
+            list_remove(&task->wait_node);
+            sched_wait_list_insert(task->wait_list, task);
+        }
+    }
+
+    /* If highest ready priority now outranks current task (e.g., current task
+     * just dropped its boosted priority, or a ready task got boosted), yield. */
+    if (g_current_task != NULL) {
+        uint8_t highest = find_highest_priority();
+        if (highest < g_current_task->priority) {
+            port_yield();
+        }
+    }
+
+    port_exit_critical(key);
+}
+
 /*  sched_pick_next — called by PendSV */
 tcb_t *sched_pick_next(void) {
 
@@ -131,7 +268,9 @@ tcb_t *sched_pick_next(void) {
 }
 
 /*  sched_tick — called from SysTick_Handler every 1 ms */
-static inline int tick_reached(uint32_t current, uint32_t target) { return (int32_t)(current - target) >= 0; }
+static inline int tick_reached(uint32_t current, uint32_t target) { 
+    return (int32_t)(current - target) >= 0; 
+}
 
 void sched_tick(void) {
     uint32_t now = systick_get_ticks();
@@ -158,10 +297,24 @@ void sched_tick(void) {
             /* Remove from delay list */
             list_remove(node);
 
+            if (task->state == TASK_BLOCKED) {
+                /* Timed out while blocked on a semaphore, mutex, or queue */
+                list_remove(&task->wait_node);
+                task->wait_list   = NULL;
+                task->wait_data   = NULL;
+                task->wait_status = RTOS_ERR_TIMEOUT;
+
+                // Doubt: What is happening here?? 
+                if (task->wait_timeout_cb != NULL) {
+                    task->wait_timeout_cb(task);
+                    task->wait_timeout_cb = NULL;
+                }
+            }
+
             /* Put back on its ready list */
             task->state = TASK_READY;
             task->time_slice = task->time_slice_reload;
-            if (task->priority < g_current_task->priority)
+            if (g_current_task != NULL && task->priority < g_current_task->priority)
                 need_preempt = true;
             list_append(&ready_lists[task->priority], &task->ready_node);
             ready_bitmap |= (1u << task->priority);
