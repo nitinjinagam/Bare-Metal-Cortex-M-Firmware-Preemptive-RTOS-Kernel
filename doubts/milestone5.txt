@@ -1,0 +1,133 @@
+1. What is stack canary overflow and how is it different from stack overflow?
+stack overflow is caused when there are too many function calls due to which the stack memory space starts to fill up to a point where the stack address meets the heap address and there is no more memory left. and when another function call is executed, we get stack overflow error which isreported as segmentation fault
+
+And stack canary overflow is when in one of the stack entries, the data written in a buffer overflows such that it corrupts the canary number which sits between the buffer data and the return address. This causes stack canary overflow and is report as stack smashing error. The compiler detects the moment the canary bits gets modified which causes the program to exit. If the stack canary number was not present the program would have tried to access the corrupted return address. 
+
+IMP: But in your bare-metal RTOS, this infinite recursion is specifically designed to trigger an RTOS-level Task Stack Canary Overflow—and there is no Segmentation Fault on Cortex-M3. In embedded RTOSes, "stack canary" is used slightly differently than GCC's -fstack-protector. Instead of placing a canary inside each function frame to catch buffer overflows, the RTOS places a magic sentinel value (stack_base[0], e.g., 0xDEADC0DE) at the very bottom boundary of the task's allocated stack array.
+
+2. What is stack high-water-mark? Why do we need to measure this?
+Stack high-water-mark is the maximum stack space used till a particular point of time in the program execution. Measured seperately foreach PSP and MSP. We need to keep track of it as in micro controllers the memory available is generally small.
+
+3. What is an assembly fault trampoline?
+An assembly fault trampoline is a piece of assembly code placed directly in the CPU's IVT, that catches a hardware faults like HardFault, MemManagerFault, BusFault and UsageFault and extracts the exact stack pointer and crash registers, and immediately "bounces" (jumps) into a regular C fault handler meaning it goes to the handler function implementation written in the kernel.
+
+Follow up doubt:But why only a limited set of hardware interrupts? Even systick is a hardware interrupt which when triggered goes to the systick handler code in have written
+-> The difference is simply whether you need an assembly trampoline in the middle or can jump straight to C code. SysTick is a routine timer tick. You don't care which stack (MSP/PSP) was active or what PC was interrupted—you just increment g_tick_count, check sleeping tasks, and pend PendSV. But for some faults like HardFault, MemManagerFault, BusFault and UsageFault we do need to inspect the exact crashed PC, LR, and xPSR on whichever stack (MSP or PSP) was active at the moment of the crash, before a C function's prologue alters the stack.
+
+The only difference is whether the vector table points directly to a normal C function or detours through a naked assembly trampoline first. And we do this to some limited faults as they were not supposed to happen but if they do we, the trampoline is kept for debug the root cause
+
+4. What is addr2line?
+addr2line (Address to Line) is a command-line debugging utility included with GNU Binutils (such as arm-none-eabi-addr2line for ARM Cortex-M) that translates a raw hexadecimal memory address into the exact source file name and line number in your C/C++ code.
+
+5. Understanding the partition of a stack:
+
+High address (stack + stack_words)
+  ┌─────────────────────────────────┐
+  │ Hardware frame (xPSR..R0)       │  8 words (32 bytes)
+  │ Software frame (R11..R4)        │  8 words (32 bytes)
+  ├─────────────────────────────────┤  ◄── initial tcb->sp
+  │                                 │
+  │ Painted with 0xA5A5A5A5         │  ◄── untouched free space
+  │ (measured for high-water mark)  │      stack grows DOWN into here
+  │                                 │
+  ├─────────────────────────────────┤
+  │ Canary word(s): 0xDEADC0DE      │  ◄── stack_base[0 .. STACK_CANARY_WORDS-1]
+  └─────────────────────────────────┘
+Low address (stack_base)
+
+1. The entire rectange is the stack buffer
+2. When we initialise the stack, we do *(--top) for all those registers, and we get the first inner horizontal line which is initiased sp
+3. Then comes the usable part of the stack buffer which is initally painted with A5A5A5... which helps to mark the stack high-water mark
+4. Then comes the second inner horizontal line, below which lies the canary zone.
+
+6. What is SCB_SHCSR and SCB_CCR?
+SCB_SHCSR (System Handler Control and State Register) is a memory-mapped ARM Cortex-M register used to enable configurable fault exceptions and check the active or pending status of core system handlers.
+By default on reset, MemManage, BusFault, and UsageFault are disabled—meaning any of those faults automatically escalate into a HardFault. Setting their enable bits in SCB_SHCSR allows them to trigger their own dedicated exception vectors
+
+SCB_CCR (Configuration and Control Register) is a memory-mapped ARM Cortex-M3 register that controls low-level processor behavior—including hardware traps for divide-by-zero etc.
+
+7. Categories to classify memory access behaviour:
+  1. Normal Memory: Pure storage where reading or writing just stores and retrieves data without triggering hardware actions. CPU can read/write and cache values in fast local memory. Eg: Flash, SRAM etc
+
+  2. Device Memory: Memory-mapped hardware peripherals where the act of reading or writing triggers a physical action (like sending a byte over UART or clearing an interrupt flag). CPU will never cache it, skip read/write as extra read could accidentally clear a hardware status flag. Eg: UART, Timers, GPIO registers
+
+  3. Strongly Ordered Memory: Sensitive hardware registers where exact timing and strict step-by-step executions are mandatory. Every read and write happens in the exact order written in your code, and the CPU stalls and waits for each bus transaction to completely finish before moving to the next instruction. Eg: Critical system control registers
+
+8. What is a bus transaction?
+A bus transaction is a single, complete transfer of data (a read or a write) between the CPU and another component (like Flash, SRAM, or a peripheral) over the chip's internal wires.
+
+9. What is MPU_CTRL_PRIVDEFENA?
+Activates ARM's built-in default background memory map for whenever an address falls outside all enabled MPU regions. Why this is required now is because we have currently only enabled regions 0 and 1 and without MPU_CTRL_PRIVDEFENA enabled any privileged access outside regions 0 and 1 immediately triggers a MemManage fault—meaning the very next instruction fetch in Flash after enabling the MPU would crash your kernel.
+
+10. Understanding the complete flow of each fault test:
+
+1. Null dereference:
+   - Setup in main(): fault_init() enables MemManage in SCB_SHCSR. fault_enable_mpu_guards() sets MPU Region 0 (0x00000000..0x0000001F) as No Access.
+   - task_fault_runner() reads '1' via uart0_getc() -> calls run_selection('1') -> calls fault_test_null_deref().
+   - fault_test_null_deref() tries to read address 0x00000000.
+   - Hardware blocks it (MPU Region 0), saves R0-R3, R12, LR, PC, xPSR on PSP, sets CFSR (DACCVIOL + MMARVALID = 0x82) and MMFAR = 0x00000000, sets LR = 0xFFFFFFFD, and jumps to MemManage_Handler.
+   - MemManage_Handler (fault_asm.S) sets R2 = 1 (fault_type = MemManage) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) reads CFSR/HFSR/MMFAR/BFAR, prints the task name and registers with kprintf_polled(), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+
+2. Divide by zero:
+   - Setup in main(): fault_init() enables UsageFault in SCB_SHCSR and turns on the divide-by-zero trap (DIV_0_TRP) in SCB_CCR.
+   - task_fault_runner() reads '2' via uart0_getc() -> calls run_selection('2') -> calls fault_test_div_zero().
+   - fault_test_div_zero() divides 42 by 0 (volatile so the compiler emits an actual division instruction at runtime).
+   - Hardware traps the divide-by-zero, saves R0-R3, R12, LR, PC, xPSR on PSP, sets CFSR (DIVBYZERO = 0x02000000), sets LR = 0xFFFFFFFD, and jumps to UsageFault_Handler.
+   - UsageFault_Handler (fault_asm.S) sets R2 = 3 (fault_type = UsageFault) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) reads CFSR/HFSR/MMFAR/BFAR (MMFAR & BFAR not valid), prints the task name and registers with kprintf_polled(), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+
+3. Unaligned access:
+   - Setup in main(): fault_init() enables UsageFault in SCB_SHCSR and turns on the unaligned access trap (UNALIGN_TRP) in SCB_CCR.
+   - task_fault_runner() reads '3' via uart0_getc() -> calls run_selection('3') -> calls fault_test_unaligned().
+   - fault_test_unaligned() takes &buf[1] (an odd address not divisible by 4) and forces a 32-bit LDR instruction with inline assembly.
+   - Hardware traps the unaligned 32-bit read, saves R0-R3, R12, LR, PC, xPSR on PSP, sets CFSR (UNALIGNED = 0x01000000), sets LR = 0xFFFFFFFD, and jumps to UsageFault_Handler.
+   - UsageFault_Handler (fault_asm.S) sets R2 = 3 (fault_type = UsageFault) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) reads CFSR/HFSR/MMFAR/BFAR (MMFAR & BFAR not valid), prints the task name and registers with kprintf_polled(), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+   
+4. Execute from data:
+   - Setup in main(): fault_init() enables MemManage in SCB_SHCSR. fault_enable_mpu_guards() sets MPU Region 1 (SRAM 0x20000000..0x2000FFFF) as RW + XN (Execute-Never).
+   - task_fault_runner() reads '4' via uart0_getc() -> calls run_selection('4') -> calls fault_test_exec_data().
+   - fault_test_exec_data() puts Thumb opcode BX LR (0x4770) in a static array in SRAM, sets bit 0 (| 1u) for Thumb mode, and calls it as a function pointer.
+   - Hardware blocks the instruction fetch because SRAM has XN = 1, saves R0-R3, R12, LR, PC, xPSR on PSP, sets CFSR (IACCVIOL = 0x00000001; MMFAR not valid for instruction faults), sets LR = 0xFFFFFFFD, and jumps to MemManage_Handler.
+   - MemManage_Handler (fault_asm.S) sets R2 = 1 (fault_type = MemManage) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) prints the fault dump using kprintf_polled() (LR points back to fault_test_exec_data), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+
+5. Stack overflow:
+   - Setup in main(): task_create() paints each task stack with 0xA5A5A5A5 and writes 0xDEADC0DE into the bottom 2 words (stack_base[0..1]).
+   - task_fault_runner() reads '5' via uart0_getc() -> calls run_selection('5') -> sets g_trigger_overflow = 1.
+   - task_overflow_victim() wakes up and calls blow_stack_recursive(0).
+   - The implementation of blow_stack_recursive in normal os's would have triggered stack overflow which would have been reported as seg fault
+   - But since on bare metal rtos on cortex m3, there is no MMU and no seg fault, the same function triggers stack canary overflow.  
+   - Each recursive call pushes a new stack frame (local pad[8]) growing downward toward stack_base and calls task_yield() -> port_yield() -> PendSV_Handler.
+   - PendSV_Handler saves R4-R11 on PSP, stores updated PSP in tcb->sp, and calls sched_pick_next().
+   - sched_pick_next() calls task_check_stack_canary(g_current_task) at the top.
+   - Once the stack overflows, either stack_base[0..1] != 0xDEADC0DE or sp < stack_base + 2 -> task_check_stack_canary() prints the task name, expected/actual canary, sp, and base via kprintf_polled(), then calls panic().
+   - panic() (assert.c) prints the message, file, and line via kprintf_polled(), disables interrupts (cpsid i), and halts in wfi.
+
+6. Bad function pointer:
+   - Setup in main(): fault_init() enables UsageFault in SCB_SHCSR.
+   - task_fault_runner() reads '6' via uart0_getc() -> calls run_selection('6') -> calls fault_test_bad_fn_ptr().
+   - fault_test_bad_fn_ptr() clears bit 0 of an executable Flash address (& ~1u, so Thumb bit = 0) and calls it as a function pointer.
+   - Flash is executable (so MPU XN does not block it first), but Cortex-M3 only supports Thumb mode -> hardware saves R0-R3, R12, LR, PC, xPSR on PSP (with xPSR T bit = 0), sets CFSR (INVSTATE = 0x00020000), sets LR = 0xFFFFFFFD, and jumps to UsageFault_Handler.
+   - UsageFault_Handler (fault_asm.S) sets R2 = 3 (fault_type = UsageFault) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) prints the fault dump using kprintf_polled() (LR points to the caller line fn();), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+
+7. HardFault escalation:
+   - task_fault_runner() reads '7' via uart0_getc() -> calls run_selection('7') -> calls fault_test_hardfault_escalation().
+   - fault_test_hardfault_escalation() clears bit 18 (USGFAULTENA) in SCB_SHCSR to disable UsageFault_Handler, then calls fault_test_div_zero().
+   - fault_test_div_zero() divides 42 by 0, triggering a divide-by-zero UsageFault (DIVBYZERO).
+   - Because UsageFault is disabled, hardware escalates it to HardFault: saves R0-R3, R12, LR, PC, xPSR on PSP, sets CFSR (DIVBYZERO = 0x02000000) AND HFSR (FORCED = 0x40000000), sets LR = 0xFFFFFFFD, and jumps to HardFault_Handler.
+   - HardFault_Handler (fault_asm.S) sets R2 = 0 (fault_type = HardFault) and jumps to fault_common.
+   - fault_common checks bit 2 of LR (1 = PSP), puts PSP into R0 and LR into R1, and jumps to fault_handler().
+   - fault_handler() (fault.c) prints both CFSR (DIVBYZERO) and HFSR (FORCED) via kprintf_polled(), calls decode_cfsr() and decode_hfsr(), disables interrupts (cpsid i), and halts in wfi.
+
+
+
+
+

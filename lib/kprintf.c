@@ -8,43 +8,45 @@
 /* ------------------------------------------------------------------ */
 
 static void kputc(char c) {
-#if 0
-    uart0_putc_polled(c);    /* always polled — works even during panic */
-#endif
-
-#if 1
-    uart0_putc(c);
-#endif
+    (void)uart0_putc(c);
 }
 
-static void kputs(const char *s) {
-    while (*s)
-        kputc(*s++);
+static void kputc_poll(char c) {
+    uart0_putc_polled(c);
 }
 
-/* Print an unsigned integer in the given base (10 or 16).
-   'upper' controls A-F vs a-f for hex. */
-static void kprint_uint(uint32_t val, uint32_t base, int upper) {
+static void kputs(void (*putc_fn)(char), const char *s) {
+    if (!s) {
+        s = "(null)";
+    }
+    while (*s) {
+        putc_fn(*s++);
+    }
+}
+
+static void kprint_uint(void (*putc_fn)(char), uint32_t val, uint32_t base, int upper, int width, char pad) {
     static const char digits_lower[] = "0123456789abcdef";
     static const char digits_upper[] = "0123456789ABCDEF";
     const char *digits = upper ? digits_upper : digits_lower;
 
-    char buf[12]; /* enough for 32-bit decimal (10 digits) or hex (8 digits) */
+    char buf[16];
     int i = 0;
 
-    if (val == 0) {
-        kputc('0');
-        return;
+    if (val == 0u) {
+        buf[i++] = '0';
+    } else {
+        while (val > 0u && i < (int)sizeof(buf)) {
+            buf[i++] = digits[val % base];
+            val /= base;
+        }
     }
 
-    while (val > 0 && i < (int)sizeof(buf)) {
-        buf[i++] = digits[val % base];
-        val /= base;
+    while (i < width && i < (int)sizeof(buf)) {
+        buf[i++] = pad;
     }
 
-    /* Digits are stored in reverse — print backwards */
     while (i > 0) {
-        kputc(buf[--i]);
+        putc_fn(buf[--i]);
     }
 }
 
@@ -52,53 +54,74 @@ static void kprint_uint(uint32_t val, uint32_t base, int upper) {
 /*  kprintf                                                             */
 /* ------------------------------------------------------------------ */
 
-void kprintf(const char *fmt, ...) // fmt is format
-{
-    va_list args;
-    va_start(args, fmt);
-
+static void kvprintf(void (*putc_fn)(char), const char *fmt, va_list args) {
     while (*fmt) {
         if (*fmt != '%') {
-            kputc(*fmt++);
+            putc_fn(*fmt++);
             continue;
         }
 
         fmt++; /* skip '%' */
 
+        char pad = ' ';
+        if (*fmt == '0') {
+            pad = '0';
+            fmt++;
+        }
+
+        int width = 0;
+        while (*fmt >= '0' && *fmt <= '9') {
+            width = width * 10 + (*fmt - '0');
+            fmt++;
+        }
+
         switch (*fmt++) {
         case 'd': {
             int val = va_arg(args, int);
             if (val < 0) {
-                kputc('-');
-                kprint_uint((uint32_t)(-(int32_t)val), 10, 0);
+                putc_fn('-');
+                uint32_t mag = (uint32_t)(-(int32_t)val);
+                kprint_uint(putc_fn, mag, 10u, 0, (width > 0) ? (width - 1) : 0, pad);
             } else {
-                kprint_uint((uint32_t)val, 10, 0);
+                kprint_uint(putc_fn, (uint32_t)val, 10u, 0, width, pad);
             }
             break;
         }
         case 'u':
-            kprint_uint(va_arg(args, uint32_t), 10, 0);
+            kprint_uint(putc_fn, va_arg(args, uint32_t), 10u, 0, width, pad);
             break;
         case 'x':
-            kprint_uint(va_arg(args, uint32_t), 16, 0);
+            kprint_uint(putc_fn, va_arg(args, uint32_t), 16u, 0, width, pad);
             break;
         case 'X':
-            kprint_uint(va_arg(args, uint32_t), 16, 1);
+            kprint_uint(putc_fn, va_arg(args, uint32_t), 16u, 1, width, pad);
             break;
         case 's':
-            kputs(va_arg(args, const char *));
+            kputs(putc_fn, va_arg(args, const char *));
             break;
         case 'c':
-            kputc((char)va_arg(args, int));
+            putc_fn((char)va_arg(args, int));
             break;
         case '%':
-            kputc('%');
+            putc_fn('%');
             break;
         default:
-            kputc('?');
+            putc_fn('?');
             break;
         }
     }
+}
 
+void kprintf(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    kvprintf(kputc, fmt, args);
+    va_end(args);
+}
+
+void kprintf_polled(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    kvprintf(kputc_poll, fmt, args);
     va_end(args);
 }

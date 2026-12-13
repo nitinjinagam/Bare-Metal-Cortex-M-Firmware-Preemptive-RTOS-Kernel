@@ -243,6 +243,11 @@ void sched_set_priority(tcb_t *task, uint8_t new_prio)
 /*  sched_pick_next — called by PendSV */
 tcb_t *sched_pick_next(void) {
 
+    /* 0. Verify the outgoing task did not overflow its stack before switching away */
+    if (g_current_task != NULL) {
+        task_check_stack_canary(g_current_task);
+    }
+    
     /* 1. Mark the outgoing task as READY (unless it was delayed/blocked,
      *    in which case sched_delay_task already changed its state). */
     if (g_current_task != NULL && g_current_task->state == TASK_RUNNING) {

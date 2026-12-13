@@ -34,7 +34,9 @@ add_link_options(
 
 set(SOURCES
     arch/cortex-m/context_switch.S
+    arch/cortex-m/fault_asm.S
     arch/cortex-m/port.c
+    arch/cortex-m/fault.c
     boot/startup.c
     drivers/systick.c
     drivers/uart.c

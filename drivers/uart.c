@@ -17,10 +17,10 @@
 /* ------------------------------------------------------------------ */
 /*  Additional registers for interrupt-driven operation                 */
 /* ------------------------------------------------------------------ */
-#define UART0_IFLS (*(volatile uint32_t *)(UART0_BASE + 0x038))
-#define UART0_IMSC (*(volatile uint32_t *)(UART0_BASE + 0x03C))
-#define UART0_MIS (*(volatile uint32_t *)(UART0_BASE + 0x044))
-#define UART0_ICR (*(volatile uint32_t *)(UART0_BASE + 0x048))
+#define UART0_IFLS (*(volatile uint32_t *)(UART0_BASE + 0x034)) 
+#define UART0_IMSC (*(volatile uint32_t *)(UART0_BASE + 0x038))
+#define UART0_MIS  (*(volatile uint32_t *)(UART0_BASE + 0x040))
+#define UART0_ICR  (*(volatile uint32_t *)(UART0_BASE + 0x044))
 
 /* Flag register bits */
 #define UARTFR_TXFF (1u << 5) /* TX FIFO full  */

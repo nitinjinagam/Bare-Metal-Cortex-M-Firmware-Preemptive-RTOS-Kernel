@@ -65,6 +65,8 @@ For Cortex-M, IRQ number = index of the interrupt service routine - 16
 */
 
 void NMI_Handler(void) __attribute__((weak, alias("Default_Handler")));
+// Actual definition for the below 4 handler is in arch/cortex-m/fault_sam.S
+// In the .S file, they are mapped to fault_handler function in fault.c
 void HardFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void MemManage_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void BusFault_Handler(void) __attribute__((weak, alias("Default_Handler")));

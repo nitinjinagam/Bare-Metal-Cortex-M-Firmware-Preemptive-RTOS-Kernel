@@ -10,6 +10,11 @@
 /* Number of fixed priority levels (0 = highest, 7 = lowest) */
 #define NUM_PRIORITIES 8
 
+/* Stack robustness constants */
+#define STACK_CANARY_MAGIC 0xDEADC0DEu
+#define STACK_PAINT_WORD   0xA5A5A5A5u
+#define STACK_CANARY_WORDS 2u /* 8 bytes at stack_base[0..1] */
+
 typedef enum {
     TASK_READY = 0,
     TASK_RUNNING = 1,
@@ -52,6 +57,12 @@ void task_yield(void);
 
 /* Delay the calling task for 'ticks' SysTick periods. */
 void task_delay(uint32_t ticks);
+
+/* Check stack canary words and SP lower bound for 'tcb'. Calls panic() on overflow. */
+void task_check_stack_canary(const tcb_t *tcb);
+
+/* Return peak stack usage in bytes (excluding reserved canary words). */
+uint32_t task_stack_high_water_mark(const tcb_t *tcb);
 
 /* Current running task pointer — set by the scheduler. */
 extern tcb_t *g_current_task;
