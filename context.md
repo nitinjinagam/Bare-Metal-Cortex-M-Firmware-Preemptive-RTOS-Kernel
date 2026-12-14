@@ -291,12 +291,8 @@ Build command: cmake --build build
 
 ---
 
-### Milestone 4 — Week 5: Synchronization Primitives & Priority Inheritance
-**Build:**
-- Counting semaphore with priority-ordered wait list and timeouts
-- Mutex with ownership checking and **transitive** priority inheritance (A→B→C chain)
-- Fixed-size message queue: static storage, copy semantics, blocking send/receive with timeouts
-- Rule: no blocking calls from interrupt context — provide `_from_isr` variants
+### Milestone 4 — Week 5: Synchronization Primitives & Priority Inheritance ✅ (COMPLETED)
+**Status:** Completed, verified on QEMU and via host unit tests.
 
 **Acceptance:**
 - Priority-inversion demo: L holds mutex, H waits, M is CPU-bound
@@ -305,22 +301,83 @@ Build command: cmake --build build
   - Log timestamps to prove it
 - Producer/consumer bounded queue stress test: fixed message count, zero loss or duplication
 
+**What Was Built:**
+- **Unified Error Codes & ISR Guard (`kernel/rtos_err.h`, `arch/cortex-m/port.h`)**:
+  - Defined `RTOS_OK`, `RTOS_ERR_TIMEOUT`, `RTOS_ERR_INVALID`, `RTOS_ERR_ISR`, `RTOS_ERR_NOT_OWNER`, `RTOS_ERR_DEADLOCK`, `RTOS_ERR_FULL`, `RTOS_ERR_EMPTY`, plus `RTOS_NO_WAIT` and `RTOS_WAIT_FOREVER`.
+  - Added `port_in_isr()` reading `IPSR[8:0]` inside `arch/cortex-m/port.h` so `kernel/` stays hardware-agnostic while forbidding blocking calls from Handler mode.
+- **Dual-Node Blocking & Priority Updates (`kernel/task.h`, `kernel/task.c`, `kernel/sched.h`, `kernel/sched.c`)**:
+  - Added `wait_node`, `wait_list`, `waiting_mutex`, `held_mutexes`, `wait_data`, `wait_status`, and `wait_timeout_cb` to `tcb_t` (keeping `sp` at offset 0).
+  - Implemented `sched_wait_list_insert()` (priority-ordered, FIFO among equal priorities), `sched_block_current()` (simultaneously links `wait_node` into primitive wait list and `ready_node` into `delay_list` for timed waits), `sched_unblock_task()`, and `sched_set_priority()` (moves ready/running tasks between `ready_lists[]` and re-sorts blocked tasks inside their `wait_list`).
+  - Updated `sched_tick()` to cancel expired `TASK_BLOCKED` waits, remove `wait_node`, set `RTOS_ERR_TIMEOUT`, and invoke `wait_timeout_cb` (for mutex un-boosting on waiter timeout).
+- **Counting Semaphore (`kernel/sem.h`, `kernel/sem.c`)**:
+  - `sem_init()`, `sem_take()`, `sem_give()`, `sem_take_from_isr()`, `sem_give_from_isr()`.
+  - Priority-ordered wait list, tick-wraparound-safe timeouts, and direct handoff on `sem_give()` to prevent stolen wakeups.
+- **Mutex with Transitive Priority Inheritance (`kernel/mutex.h`, `kernel/mutex.c`)**:
+  - `mutex_init()`, `mutex_init_ex()` (toggle PI on/off for comparison demo), `mutex_lock()`, `mutex_unlock()`.
+  - Strict ownership enforcement (`RTOS_ERR_NOT_OWNER`), non-recursive deadlock detection (`RTOS_ERR_DEADLOCK`), direct ownership handoff, and `held_mutexes` list for accurate priority recalculation.
+  - Full transitive priority propagation across `A → B → C` wait chains (`waiting_mutex → owner`), plus un-boost cleanup on waiter timeout.
+- **Fixed-Size Static Message Queue (`kernel/queue.h`, `kernel/queue.c`)**:
+  - `queue_init()`, `queue_send()`, `queue_recv()`, `queue_send_from_isr()`, `queue_recv_from_isr()`, `queue_count()`.
+  - Caller-owned static storage, byte-copy semantics (no `libc` `memcpy` dependency), separate `send_wait_list`/`recv_wait_list`, and direct waiter handoff via `wait_data`.
+- **Host Unit Test Suite (`tests/host/`)**:
+  - Built CMake host test suite with stubs for `port.h`, `systick.h`, `kprintf.h`, and `assert.h` covering scheduler round-robin, tick wraparound, semaphore priority wakeup/timeout, mutex ownership/deadlock, transitive `A → B → C` inheritance, multi-hold + waiter timeout un-boost, queue wraparound/handoff, ISR guards, and invalid-argument checks.
+
+**How We Achieved and Verified It:**
+- Ran a 5-phase demo under QEMU (`lm3s6965evb`):
+  1. Priority inversion **without** PI (`inherit_prio=0`): `M` preempted `L` and starved `H`.
+  2. Priority inversion **with** PI (`inherit_prio=1`): `L` boosted to `H`'s priority, blocking `M` so `H` finished promptly.
+  3. Transitive PI (`A → B → C` chain with `SpoilerS`): priority propagated `1 → 3 → 5` so `C` and `A` finished before `SpoilerS`.
+  4. Timeout & negative return-code checks: `sem_take` timeout returned `RTOS_ERR_TIMEOUT`, non-owner `mutex_unlock` returned `RTOS_ERR_NOT_OWNER`.
+  5. Bounded producer/consumer queue stress test (200 messages, 8-slot capacity): `lost=0`, `dup=0`, `bad_csum=0`.
+- Verified all portable kernel unit tests pass in `build_host` with balanced critical-section depth checks.
+
+**Key Learning:** Why timed waits require two intrusive list nodes (`ready_node` and `wait_node`), how direct handoff prevents stolen wakeups, why mutexes require strict ownership and cannot be used from ISRs, and how transitive priority inheritance differs from Priority Ceiling Protocol.
+
 ---
 
-### Milestone 5 — Week 6: Robustness and Fault Handling
-**Build:**
-- Stack canary check at every context switch + high-water-mark API
-- HardFault handler in assembly:
-  - Test bit 2 of LR to determine which stack was in use
-  - Pass stacked frame to C function that prints R0–R3, R12, LR, PC, xPSR
-  - Decode `CFSR (0xE000ED28)`, `HFSR (0xE000ED2C)`, `MMFAR (0xE000ED34)`, `BFAR (0xE000ED38)`
-- Enable UsageFault, BusFault, MemManage handlers separately
-- Enable divide-by-zero and unaligned-access traps via CCR
-- Deliberate fault tests: null dereference, divide by zero, unaligned access, execute from data, stack overflow, bad function pointer
+### Milestone 5 — Week 6: Robustness and Fault Handling ✅ (COMPLETED)
+**Status:** Completed and verified on QEMU (`lm3s6965evb`).
 
 **Acceptance:**
 - Each fault produces correct human-readable decoded output
 - Printed PC + `addr2line` lands on the offending source line
+
+**What Was Built:**
+- **Polled `kprintf_polled()` & Zero-Padded Hex (`lib/kprintf.h`, `lib/kprintf.c`, `lib/assert.c`)**:
+  - Refactored `kprintf.c` around a shared `kvprintf()` helper exposing both interrupt-driven `kprintf()` and polled `kprintf_polled()` (using `uart0_putc_polled()` so crash dumps never drop bytes past the 64-byte TX ring buffer when interrupts are masked).
+  - Added `'0'`-padding + width support (`%08x` / `%08X`) for readable 32-bit register/address dumps.
+  - Updated `panic()` in `lib/assert.c` to disable interrupts (`cpsid i`) and halt with `wfi`.
+- **Stack Painting, Canaries & High-Water Mark (`kernel/task.h`, `kernel/task.c`, `kernel/sched.c`)**:
+  - `task_create()` paints the full stack with `STACK_PAINT_WORD` (`0xA5A5A5A5u`) and writes `STACK_CANARY_WORDS = 2` guard words of `STACK_CANARY_MAGIC` (`0xDEADC0DEu`) at `stack_base[0..1]`.
+  - `task_check_stack_canary()` verifies both canary integrity and `sp >= stack_base + STACK_CANARY_WORDS`, printing task name/SP/base/canary values via `kprintf_polled()` and calling `panic()` on overflow.
+  - Called `task_check_stack_canary(g_current_task)` at the top of `sched_pick_next()` so every context switch checks the outgoing task.
+  - Implemented `task_stack_high_water_mark()` returning peak stack usage in bytes.
+- **Assembly Fault Trampolines (`arch/cortex-m/fault_asm.S`)**:
+  - Implemented strong `HardFault_Handler`, `MemManage_Handler`, `BusFault_Handler`, and `UsageFault_Handler` overriding the weak aliases in `boot/startup.c` (with `.type ..., %function` for Thumb vector bits).
+  - Shared `fault_common` tests bit 2 of `EXC_RETURN` (`TST LR, #4`) to load `MSP` or `PSP` into `R0`, passes `EXC_RETURN` in `R1` and `fault_type` (`0..3`) in `R2`, and tail-calls `fault_handler()`.
+- **Fault Configuration, MPU Guards & C Decoder (`arch/cortex-m/fault.h`, `arch/cortex-m/fault.c`)**:
+  - `fault_init()` enables `MEMFAULTENA`, `BUSFAULTENA`, `USGFAULTENA` in `SCB_SHCSR (0xE000ED24)` and `UNALIGN_TRP` + `DIV_0_TRP` in `SCB_CCR (0xE000ED14)`.
+  - `fault_enable_mpu_guards()` enables 2 minimal MPU guard regions with `PRIVDEFENA=1`: Region 0 (`0x00000000`, 32 B, No Access, `XN`) to catch null-pointer dereferences, and Region 1 (`0x20000000`, 64 KB SRAM, RW, `XN=1`) to catch execute-from-SRAM-data.
+  - `fault_handler()` prints task name, active stack (`PSP`/`MSP`), `EXC_RETURN`, stacked `R0–R3, R12, LR, PC, xPSR`, raw and decoded `CFSR (0xE000ED28)`, `HFSR (0xE000ED2C)`, `MMFAR (0xE000ED34)` (if `MMARVALID`), `BFAR (0xE000ED38)` (if `BFARVALID`), and an `arm-none-eabi-addr2line` hint, then halts cleanly.
+- **Interactive Fault Test Menu (`main.c`, `CMakeLists.txt`)**:
+  - Added `fault_asm.S` and `fault.c` to `CMakeLists.txt`.
+  - Built an interactive UART menu (`[0-7]`) with optional compile-time `FAULT_TEST_SELECT` override covering high-water-mark report plus all 7 fault scenarios.
+
+**How We Achieved and Verified It:**
+- Verified every deliberate fault test in QEMU (`lm3s6965evb`):
+  - **[1] Null dereference:** `MemManage`, `CFSR = 0x00000082` (`DACCVIOL` + `MMARVALID`), `MMFAR = 0x00000000`.
+  - **[2] Divide by zero:** `UsageFault`, `CFSR = 0x02000000` (`DIVBYZERO`), `R2 = 0x2A`, `R3 = 0`.
+  - **[3] Unaligned access:** `UsageFault`, `CFSR = 0x01000000` (`UNALIGNED`), `R3 = 0x20000001`.
+  - **[4] Execute from data:** `MemManage`, `CFSR = 0x00000001` (`IACCVIOL`), `PC = 0x20000008`, `LR = 0x000017F1`.
+  - **[5] Stack overflow:** `Victim` overflowed its 512-byte stack (`sp = 0x20000830 < base = 0x20000850`), overwriting `canary[0]` (`0xDEADC0DE → 0x00000007`), caught on context switch and halted via `panic()`.
+  - **[6] Bad function pointer:** `UsageFault`, `CFSR = 0x00020000` (`INVSTATE`), `PC = 0x00001848`, `xPSR = 0x00000000`, `LR = 0x00001865`.
+  - **[7] HardFault escalation:** disabled `USGFAULTENA`, triggered divide-by-zero → `HardFault`, `HFSR = 0x40000000` (`FORCED`), `CFSR = 0x02000000` (`DIVBYZERO`).
+
+**Bugs Found and Fixed During Development:**
+1. **`drivers/uart.c` interrupt register offsets shifted by `+0x004`:** `IFLS`, `IMSC`, `MIS`, and `ICR` were defined at `0x038/0x03C/0x044/0x048` instead of `0x034/0x038/0x040/0x044`, preventing UART0 RX interrupts from ever firing (`uart0_getc()` received nothing in the interactive menu). Fixed to the correct PL011/LM3S6965 offsets.
+2. **Test 6 (`bad_addr = 0x20000000`) hit MPU `XN` before `INVSTATE`:** Because MPU Region 1 marked SRAM `XN=1`, calling `0x20000000` raised `MemManage (IACCVIOL)` on fetch even though `xPSR.T` cleared to `0`. Changed `bad_addr` to an even address in executable Flash (`(uintptr_t)fault_test_bad_fn_ptr & ~1u`), cleanly triggering `UsageFault (INVSTATE)`.
+
+**Key Learning:** Why fault handlers and `panic()` must use polled UART TX instead of interrupt-driven ring buffers, how `EXC_RETURN` bit 2 separates `MSP` vs `PSP` frames in assembly, how `SHCSR` controls escalation into `HardFault`, why `0x00000000` (Flash) and `0x20000000` (SRAM) need MPU guards on Cortex-M3 to catch null-dereference and execute-from-data, and how MPU `XN` checks interact with `INVSTATE` on instruction fetch.
 
 ---
 
@@ -416,8 +473,8 @@ Build command: cmake --build build
 ## 12. Definition of Done
 
 - [x] Boots from reset vector with hand-written startup and linker script
-- [ ] Preemptive scheduler, semaphore, mutex with inheritance, queue — all demonstrated
-- [ ] Fault tests produce correct decoded reports
+- [x] Preemptive scheduler, semaphore, mutex with inheritance, queue — all demonstrated
+- [x] Fault tests produce correct decoded reports
 - [ ] Partitioning demo shows both spatial and temporal isolation
 - [ ] Requirements, traceability and coverage reports committed or generated in CI
 - [ ] README with architecture diagram, build/run steps, demo logs, and an honest limitations section
